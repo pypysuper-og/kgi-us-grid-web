@@ -3,6 +3,7 @@
 from copy import deepcopy
 import threading
 
+from .brokers.snapshot_transport import SnapshotInterrupted
 from .brokers.superpy import enum_name, field, source_time, quote_time
 from .models import decimal, utcnow
 
@@ -141,10 +142,17 @@ class MarketWatch:
         self.entries[symbol] = entry
         self.emit("validated", symbol=symbol)
         try:
-            data = self.broker.invoke("USData.get_snapshots", self.broker.api.USData.get_snapshots, symbol)
+            snapshots = getattr(self.broker, "snapshots", None)
+            if snapshots is None:  # Compatibility with injected market test brokers.
+                data = self.broker.invoke("USData.get_snapshots", self.broker.api.USData.get_snapshots, symbol)
+            else:
+                data = snapshots(symbol)
             raw = data.get(symbol) if isinstance(data, dict) else None
             if raw is not None:
                 self.accept(symbol, field(raw, "close"), field(raw, "timestamp"), utcnow(), "snapshot")
+        except SnapshotInterrupted:
+            entry.update(status="unavailable", message="關閉已受理；已結束行情等待")
+            raise
         except Exception:
             self.emit("snapshot_unavailable", symbol=symbol)
         if not self.channel:
@@ -206,6 +214,8 @@ class MarketWatch:
         for symbol in set(symbols) - set(self.entries):
             try:
                 self.add(symbol)
+            except SnapshotInterrupted:
+                return
             except Exception as exc:
                 entry = self.entries.setdefault(
                     symbol, {"symbol": symbol, "quote": None, "catalog_verified": False}

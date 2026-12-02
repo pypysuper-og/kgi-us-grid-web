@@ -8,9 +8,9 @@ from contextlib import nullcontext
 from copy import deepcopy
 from datetime import timedelta
 
-from .brokers.order_diagnostics import error_catalog, normalize_rows, report_matches
+from .brokers.order_diagnostics import error_catalog, normalize_rows, report_matches, text as report_text
 from .brokers.superpy import shares, source_time
-from .models import ET, TW, decimal, utcnow
+from .models import ET, TERMINAL, TW, decimal, utcnow
 from .storage import encode
 
 
@@ -107,6 +107,8 @@ def normalized(report, executions, timezone):
 
 class Recovery:
     SYSTEM_PREFIX = "系統異常："
+    MARKET_CLOSED_CODE = "4001"
+    MARKET_CLOSED_REASON = "交易時間已結束"
 
     def __init__(self, core):
         self.core = core
@@ -136,15 +138,19 @@ class Recovery:
 
     def schedule_retry(self, sid, now):
         state = self.states[sid]
-        delay = (
-            self.system_delay(state["attempt"]) if state.get("origin") == "system"
-            else min(300, 60 * 2 ** min(state["attempt"] - 1, 3))
-        )
+        current_time = utcnow()
+        market_check = state.get("next_market_check") if state.get("origin") == "rejection" else None
+        if market_check:
+            retry_at = source_time(market_check)
+            delay = max(0, (retry_at - current_time).total_seconds())
+        else:
+            delay = (
+                self.system_delay(state["attempt"]) if state.get("origin") == "system"
+                else min(300, 60 * 2 ** min(state["attempt"] - 1, 3))
+            )
+            retry_at = current_time + timedelta(seconds=delay)
         self.retry_due[sid] = now + delay
-        state.update(
-            state="retry_wait", retry_delay_seconds=delay,
-            retry_at=(utcnow() + timedelta(seconds=delay)).isoformat(),
-        )
+        state.update(state="retry_wait", retry_delay_seconds=delay, retry_at=retry_at.isoformat())
         self.log_retry(sid, "scheduled", next_attempt=state["attempt"] + 1)
 
     def complete(self, sid, restored_by):
@@ -152,6 +158,9 @@ class Recovery:
         state = self.states.get(sid)
         if state is None:
             return
+        state.pop("next_market_check", None)
+        if restored_by == "manual":
+            state.pop("next_quote", None)
         previous_attempts = state.get("attempt", 0)
         already_complete = state.get("state") == "resumed" and previous_attempts == 0
         self.retry_due.pop(sid, None)
@@ -191,6 +200,7 @@ class Recovery:
             intent["strategies"].pop(sid, None)
             self.retry_due.pop(sid, None)
             state = self.states.setdefault(sid, {})
+            state.pop("next_market_check", None)
             state.update(state="manual", retry_at=None, retry_delay_seconds=None,
                          message="使用者已接手；背景查核與自動恢復已停止")
             self.log_retry(sid, "cancelled", action=action)
@@ -209,13 +219,176 @@ class Recovery:
         waiting = len(intent["strategies"])
         paused_ids = {s["id"] for s in c.store.strategies() if s["status"] == "paused"}
         manual = sum(sid in paused_ids and s.get("state") == "manual" for sid, s in self.states.items())
-        connected = "帳戶已連線" if any(s.get("origin") == "system" for s in self.states.values()) else "券商已重連"
+        background = any(s.get("origin") in {"system", "rejection"} for s in self.states.values())
+        connected = "帳戶已連線" if background else "券商已重連"
         c.stage = f"{connected}；{active_count} 組監控已啟用"
         if waiting:
             c.stage += f"；{waiting} 組暫停，將定期自動查核，亦可由您接手"
         if manual:
             c.stage += f"；{manual} 組暫停，需由您處理"
         c.broker.status(phase="connected", attempt=0, retry_at=None, message=c.stage)
+
+    def queue_rejection_check(self, saved, order, report, order_observation):
+        c = self.core
+        sid = saved["id"]
+        if (
+            saved["status"] != "active" or not saved["reconciled"]
+            or saved["owner"] != f"live:{c.owner}" or not c.live_armed
+            or c.closing or c.fault or c.broker.disconnected.is_set()
+            or order["filled"] or report["filled"]
+        ):
+            return
+        submitted = (c.store.order_evidence(order["id"]).get("order_decision") or {}).get("strategy", {})
+        if (
+            not saved["run_id"] or submitted.get("id") != sid
+            or submitted.get("run_id") != saved["run_id"] or submitted.get("revision") != saved["revision"]
+        ):
+            c.fail(sid, "委託遭拒：無法確認原單屬於本輪監控，請查單與對帳")
+            return
+        if not (order["broker_org"] or report["broker_org"]):
+            c.fail(sid, "委託遭拒：程式未取得原始委託序號，請查單")
+            return
+        with self.start_guard(sid) as allowed:
+            if not allowed:
+                return
+
+        if c.reconnect_resume is None:
+            c.reconnect_resume = {
+                "owner": c.owner, "selected": deepcopy(c.broker.selected),
+                "armed": c.live_armed, "strategies": {},
+            }
+        c.reconnect_resume["strategies"][sid] = saved
+        message = "委託遭拒：正在按原始委託序號查詢券商回報"
+        self.states[sid] = {
+            "origin": "rejection", "state": "checking", "attempt": 0, "cause": "委託遭拒",
+            "order_id": order["id"], "detected_at": utcnow().isoformat(), "message": message,
+            "order_observation": order_observation,
+        }
+        self.retry_due[sid] = time.monotonic()
+        c.fail(sid, message)
+
+    def verify_rejected_order(self, row, saved, check):
+        c = self.core
+        state = self.states[row["id"]]
+        orders = c.store.orders(row["id"])
+        if row["run_id"] != saved["run_id"] or row["status"] != "paused" or not orders:
+            raise ValueError("原監控已變更，請重新對帳")
+        order = orders[-1]
+        if (
+            order["id"] != state["order_id"] or order["status"] != "rejected"
+            or order["unknown"] or order["filled"] or not order["broker_org"]
+        ):
+            raise ValueError("本機無法確認原拒單及零成交，請查單")
+        check["rejected_order_id"] = order["id"]
+        check["order_observation"] = state["order_observation"]
+        if c.broker.order_observation(order["symbol"]) != state["order_observation"]:
+            raise ValueError("委託遭拒後的回報或券商會話已變更，請重新對帳")
+        snapshot = self.report_snapshot(None, {order["broker_org"]}, evidence=check)
+        check["broker_snapshot"] = snapshot
+        reports = snapshot["reports"]
+        if not reports:
+            raise ValueError("券商當日委託報表未列出這筆原始委託序號，無法確認拒單原因。")
+        if len(reports) != 1:
+            raise ValueError("同一原始委託序號有多筆回報，請核對原單及後續操作。")
+        report = reports[0]
+        if (
+            not compatible(order, report) or report["market"] != "US"
+            or report["settle_currency"] != order["settlement_currency"]
+        ):
+            raise ValueError("原始委託序號相符，但商品、買賣別、量價、單號或結算方式不符。請查單。")
+        if report["action"] != "0" or report["sales_status_code"] not in {"3", "6", "9"}:
+            raise ValueError("券商報表未確認這筆新單已遭拒絕。請查單。")
+        if not report["exe_qty"] or not report["exe_status_code"]:
+            raise ValueError("券商報表缺少成交股數或成交狀態，無法確認零成交。")
+        filled = shares(report["exe_qty"])
+        if filled:
+            raise ValueError(f"券商報表顯示已成交 {filled} 股。請核對成交及庫存。")
+        if report["exe_status_code"] != "0":
+            raise ValueError("券商報表的成交狀態與零成交股數不一致。請查單。")
+
+        code = report["order_err_code"].strip()
+        raw_reason = report["order_err_msg"].strip()
+        reason = raw_reason or ("" if report["ini_ambiguous"] else report["ini_message"].strip())
+        check["rejection_reason_source"] = "OrderReport" if raw_reason else "errMsg.ini" if reason else None
+        details = " ".join(part for part in (f"[{code}]" if code not in {"", "0"} else "", reason) if part)
+        if details:
+            source_note = "（errMsg.ini 對照）" if check["rejection_reason_source"] == "errMsg.ini" else ""
+            state["cause"] = f"委託遭拒：{details}{source_note}"
+            with c.store.transaction():
+                c.store.bind_identity(order["id"], order["broker_org"], report["orderno"])
+                c.store.apply_report(
+                    order["id"], "rejected", 0, "0", None, state["cause"], order["broker_org"], report["orderno"],
+                )
+        if not reason:
+            if code in {"", "0"}:
+                raise ValueError("券商確認拒單，但報表未提供可用的拒單代碼或原因。請查單。")
+            if report["ini_ambiguous"]:
+                raise ValueError("券商只回傳代碼，errMsg.ini 有多個不同定義。請向券商確認原因。")
+            raise ValueError("券商只回傳代碼，errMsg.ini 查無對照原因。請向券商確認。")
+        if code != self.MARKET_CLOSED_CODE or reason not in {
+            self.MARKET_CLOSED_REASON, f"{self.MARKET_CLOSED_CODE} {self.MARKET_CLOSED_REASON}",
+        }:
+            raise ValueError("此原因目前無法自動驗證已解除。請先處理原因，再對帳。")
+        detected = source_time(state["detected_at"])
+        now = utcnow()
+        if now < detected or c.calendar.is_open(detected):
+            raise ValueError("未能證實拒單時美股正常盤已結束，請查單")
+        if not c.calendar.is_open(now):
+            if check["attempt"] == 1:
+                state["next_market_check"] = c.calendar.next_open(now).isoformat()
+                check["retryable"] = True
+                raise ValueError("美股正常盤尚未開放，下一個正常開盤時再查核一次")
+            raise ValueError("美股正常盤尚未開放，請查單與對帳")
+        if any(o["owner"] == row["owner"] and o["symbol"] == order["symbol"] for o in c.store.pending()):
+            raise ValueError("同帳戶同商品仍有在途或未知委託，請對帳")
+        if c.session_order_limit is not None and c.session_order_count >= c.session_order_limit:
+            raise ValueError("本次會話實單筆數已達上限")
+        if c.broker.rejection_has_conflicting_reports(order, report["orderno"]):
+            raise ValueError("原單另有成交或與拒單矛盾的回報。請查單與對帳。")
+
+    def pause_after_rejection(self, sid, message):
+        state = self.states[sid]
+        state.pop("next_quote", None)
+        state.pop("next_market_check", None)
+        self.retry_due.pop(sid, None)
+        intent = self.core.reconnect_resume
+        if intent:
+            intent["strategies"].pop(sid, None)
+            if not intent["strategies"]:
+                self.core.reconnect_resume = None
+        state.update(state="manual", retry_at=None, retry_delay_seconds=None, message=message)
+        self.core.fail(sid, message)
+
+    def invalidate_rejection_recoveries(self):
+        intent = self.core.reconnect_resume
+        waiting = intent["strategies"] if intent else {}
+        for sid, state in self.states.items():
+            fence = state.get("next_quote")
+            if not fence and not (state.get("origin") == "rejection" and sid in waiting):
+                continue
+            row = self.core.store.strategy(sid)
+            if row and row["status"] != "archived" and (row["status"] == "active" or sid in waiting):
+                self.pause_after_rejection(sid, "委託遭拒後券商會話已中斷，請重新對帳")
+            else:
+                state.pop("next_quote", None)
+
+    def accepts_quote_after_rejection(self, row, quote, fence):
+        if fence is None:
+            return True
+        sid = row["id"]
+        c = self.core
+        if (
+            fence["run_id"] != row["run_id"]
+            or c.broker.disconnected.is_set()
+            or c.broker.order_observation(quote.symbol) != fence["order_observation"]
+        ):
+            self.pause_after_rejection(sid, "委託遭拒後的回報或券商會話已變更，請重新對帳")
+            return False
+        started = source_time(fence["after"])
+        if quote.source_time is None or min(quote.received_time, quote.source_time) <= started:
+            c.quote_warning(sid, "拒單查核已完成，等待恢復後具有可確認來源時間的新行情")
+            return False
+        return True
 
     def stop_for_terminal_report(self, order, report):
         c = self.core
@@ -274,6 +447,12 @@ class Recovery:
             if row["status"] != "paused":
                 continue
             system = reason.startswith(self.SYSTEM_PREFIX) or reason == "交易處理失敗；請查核委託與帳本"
+            if (
+                result.get(sid, {}).get("origin") == "rejection"
+                and result[sid]["state"] != "connection_wait"
+                and not reason.startswith("委託遭拒")
+            ):
+                result.pop(sid)
             if system and sid not in result:
                 # The cause survives restart; permission to resume never does.
                 result[sid] = {
@@ -304,12 +483,16 @@ class Recovery:
         intent = c.reconnect_resume
         if intent:
             same_account = same_account and intent["owner"] == c.owner and intent["selected"] == selected
+        fence = state.get("next_quote")
+        first_create_pending = bool(fence and not fence.get("committed"))
         eligible = (
-            transient and same_account
+            transient and same_account and not first_create_pending
             and not c.closing and not c.fault and (saved["mode"] != "live" or c.live_armed)
         )
         if not eligible:
             reason += "；已暫停，請先排除原因並核對委託與庫存"
+            if first_create_pending:
+                reason += "；拒單恢復後的首筆送單保護已中斷，請重新對帳"
             if current["reason"]:
                 reason += "；原暫停原因：" + current["reason"][:400]
         else:
@@ -406,6 +589,14 @@ class Recovery:
         if strategy_ids is None:
             self.plan = None
         ids = set(intent["strategies"]) if strategy_ids is None else set(strategy_ids)
+        if strategy_ids is None:
+            # Reconnect should not consume the one recheck before the scheduled opening.
+            for sid in tuple(ids):
+                state = self.states.get(sid, {})
+                market_check = state.get("next_market_check") if state.get("origin") == "rejection" else None
+                if market_check and utcnow() < source_time(market_check):
+                    self.schedule_retry(sid, time.monotonic() if now is None else now)
+                    ids.remove(sid)
         scoped = {
             **intent,
             "strategies": {sid: row for sid, row in intent["strategies"].items() if sid in ids},
@@ -441,7 +632,7 @@ class Recovery:
                 "origin": state.get("origin", "connection"),
                 "episode_id": state.get("episode_id"),
                 "started_at": utcnow().isoformat(),
-                "retryable": True,
+                "retryable": state.get("origin") != "rejection",
                 "local_before": {"position": c.store.position(sid), "orders": c.store.orders(sid)},
                 "inventory_queries": [],
                 "inventory": {
@@ -477,6 +668,7 @@ class Recovery:
             ):
                 intent["strategies"].pop(sid, None)
                 self.retry_due.pop(sid, None)
+                state.pop("next_market_check", None)
                 state.update(state="manual", retry_at=None, retry_delay_seconds=None)
                 self.log_retry(sid, "stopped", stop_reason="manual_or_ineligible")
                 continue
@@ -510,7 +702,10 @@ class Recovery:
 
         def blocked(sid, exc, retryable=True):
             state = self.states[sid]
-            prefix = state["cause"] + "；背景查核待處理：" if state.get("origin") == "system" else "重連查核待處理："
+            prefix = (
+                state["cause"] + "；背景查核待處理："
+                if state.get("origin") in {"system", "rejection"} else "重連查核待處理："
+            )
             message = prefix + c.audit.redactor.text(str(exc))[:400]
             checks[sid]["retryable"] = retryable
             checks[sid]["error_type"] = type(exc).__name__
@@ -541,7 +736,9 @@ class Recovery:
                         checks[sid]["retryable"] = False
                         raise ValueError("策略已超過停止日期，不自動恢復")
                     c.broker.require_selected()
-                    if row["mode"] == "live":
+                    if checks[sid]["origin"] == "rejection":
+                        self.verify_rejected_order(row, saved, checks[sid])
+                    elif row["mode"] == "live":
                         snapshot = self.fetch([row], checks[sid])
                         checks[sid]["broker_snapshot"] = snapshot
                         terminal_problem = ""
@@ -623,7 +820,7 @@ class Recovery:
                         symbol = row["params"]["symbol"]
                         allocations = [
                             r
-                            for r in c.store.report()["rows"]
+                            for r in c.store.current_position_rows()
                             if r["owner"] == row["owner"] and r["symbol"] == symbol
                         ]
                         allocated = sum(r["quantity"] for r in allocations)
@@ -631,6 +828,8 @@ class Recovery:
                             {k: r[k] for k in ("strategy_id", "symbol", "quantity")} for r in allocations
                         ]
                         expected = allocated + c.inventory_offsets.get((row["owner"], symbol), 0)
+                        if checks[sid]["origin"] == "rejection" and not any(r.get("symbol") == symbol for r in positions):
+                            raise ValueError("券商報表缺少此商品的庫存列，無法確認股數")
                         held = c.broker.holdings(symbol, positions)
                         checks[sid]["inventory"] = {
                             "broker_quantity": held,
@@ -659,14 +858,17 @@ class Recovery:
                             confirm_live=True,
                             automatic=True,
                             expected_generation=checks[sid]["generation"],
+                            expected_order_observation=checks[sid].get("order_observation"),
+                            rejected_order_id=checks[sid].get("rejected_order_id"),
                         )
-                        c.store.event(
-                            "system_recovered" if checks[sid]["origin"] == "system" else "reconnect_resumed",
-                            "背景查核完成，恢復原監控；沿用剩餘額度", sid
-                        )
+                        recovery_event = {
+                            "system": "system_recovered",
+                            "rejection": "rejection_resumed",
+                        }.get(checks[sid]["origin"], "reconnect_resumed")
+                        c.store.event(recovery_event, "背景查核完成，恢復原監控；沿用剩餘額度", sid)
                     results.append({"id": sid, "status": "active", "message": "已自動恢復監控"})
                 except Exception as exc:
-                    blocked(sid, exc)
+                    blocked(sid, exc, checks[sid]["retryable"])
 
         if c.broker.disconnected.is_set():
             c.live_armed = False
@@ -678,7 +880,8 @@ class Recovery:
         else:
             count = sum(r["status"] == "active" for r in results)
             blocked_count = sum(r["status"] == "blocked" for r in results)
-            label = "背景查核完成" if any(check["origin"] == "system" for check in checks.values()) else "券商已重連"
+            background = any(check["origin"] in {"system", "rejection"} for check in checks.values())
+            label = "背景查核完成" if background else "券商已重連"
             c.stage = f"{label}；自動恢復 {count} 組監控"
             if blocked_count:
                 c.stage += f"；{blocked_count} 組需處理，請查看策略提示並開啟對帳"
@@ -699,7 +902,7 @@ class Recovery:
             "generation": c.generation,
             "strategies": [s for s in c.store.strategies() if s["id"] in ids],
             "orders": c.store.orders(),
-            "positions": c.store.report()["rows"],
+            "positions": c.store.current_position_rows(),
         }
 
     def fetch(self, strategies, evidence=None):
@@ -710,8 +913,13 @@ class Recovery:
             return result
         c.broker.require_selected()
         symbols = {s["params"]["symbol"] for s in live}
-        positions = self.inventory_query(symbols, evidence)
-        result["holdings"] = {symbol: c.broker.holdings(symbol, positions) for symbol in symbols}
+        try:
+            positions = self.inventory_query(symbols, evidence)
+            result["holdings"] = {symbol: c.broker.holdings(symbol, positions) for symbol in symbols}
+        except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            if evidence is not None:
+                raise
+            raise ValueError("券商庫存待確認") from exc
         if not any(c.store.pending(s["id"]) for s in live):
             return result
         result.update(self.report_snapshot(symbols, evidence=evidence))
@@ -747,13 +955,18 @@ class Recovery:
                 raise
 
         rows = query("SubAccount.OrderReport", c.broker.api.SubAccount.OrderReport)
+        rejection_lookup = symbols is None
+        if rejection_lookup:
+            # Look at every row naming this original sequence, including conflicting symbols.
+            rows = [r for r in rows if report_text(r.get("orig_seqnum")) in originals]
+            symbols = {report_text(r.get("symbol")) for r in rows}
         catalog, _ = error_catalog()
         for symbol in sorted(symbols):
             result["reports"].extend(normalize_rows(rows, symbol, catalog, c.audit.redactor))
         if originals is not None:
             result["reports"] = [r for r in result["reports"] if r["orig_seqnum"] in originals]
         queries[-1]["rows"] = deepcopy(result["reports"])
-        if any(shares(r["exe_qty"] or "0") for r in result["reports"]):
+        if not rejection_lookup and any(shares(r["exe_qty"] or "0") for r in result["reports"]):
             fields = ("symbol", "orderno", "trade_type", "exe_qty", "exe_price", "trade_date")
             fills = query("SubAccount.ExecReport", c.broker.api.SubAccount.ExecReport)
             result["executions"] = [
@@ -819,12 +1032,37 @@ class Recovery:
             for s in c.store.strategies()
             if s["status"] != "archived" and (s["mode"] == "demo" or s["owner"] == f"{s['mode']}:{c.owner}")
         ]
+        eligible_ids = {s["id"] for s in eligible}
         ids = [s["id"] for s in eligible] if strategy_ids is None else list(dict.fromkeys(strategy_ids))
-        if not ids or len(ids) > 100 or any(sid not in {s["id"] for s in eligible} for sid in ids):
+        if not ids or len(ids) > 100 or any(sid not in eligible_ids for sid in ids):
             raise ValueError("請選取目前帳戶可管理的策略")
         strategies = [s for s in eligible if s["id"] in ids]
         snapshot = self.fetch(strategies)
         local = self.local_state(ids)
+        inventory = {}
+        for strategy in local["strategies"]:
+            if strategy["mode"] != "live":
+                continue
+            symbol = strategy["params"]["symbol"]
+            if symbol in inventory:
+                continue
+            owner = strategy["owner"]
+            positions = [
+                {key: row[key] for key in ("strategy_id", "name", "quantity")}
+                for row in local["positions"]
+                if row["strategy_id"] in eligible_ids and row["owner"] == owner and row["symbol"] == symbol
+            ]
+            inventory[symbol] = {
+                "symbol": symbol,
+                "broker_quantity": snapshot["holdings"][symbol],
+                "allocated_quantity": sum(row["quantity"] for row in positions),
+                "positions": positions,
+                "pending": any(
+                    order["strategy_id"] in eligible_ids and order["owner"] == owner and order["symbol"] == symbol
+                    and (order["unknown"] or order["status"] not in TERMINAL)
+                    for order in local["orders"]
+                ),
+            }
         candidates = {}
         for r in snapshot["reports"]:
             key = digest(r)
@@ -914,6 +1152,7 @@ class Recovery:
         return {
             "version": version,
             "strategies": view,
+            "inventory": list(inventory.values()),
             "report_timezone": report_timezone,
             "queried_at": utcnow().isoformat(),
             "expires_seconds": 180,
@@ -1009,7 +1248,7 @@ class Recovery:
                     if s["mode"] == "live":
                         allocated = sum(
                             r["quantity"]
-                            for r in c.store.report()["rows"]
+                            for r in c.store.current_position_rows()
                             if r["owner"] == f"live:{c.owner}" and r["symbol"] == s["symbol"]
                         )
                         if allocated > fresh["holdings"][s["symbol"]]:
@@ -1039,7 +1278,7 @@ class Recovery:
             if s["mode"] == "live" and any(r["id"] == s["id"] and r["status"] != "blocked" for r in results):
                 allocated = sum(
                     r["quantity"]
-                    for r in c.store.report()["rows"]
+                    for r in c.store.current_position_rows()
                     if r["owner"] == f"live:{c.owner}" and r["symbol"] == s["symbol"]
                 )
                 c.inventory_offsets[(f"live:{c.owner}", s["symbol"])] = (

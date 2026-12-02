@@ -26,7 +26,7 @@
    case "create":created=copy(p.params);return {id:"showcase-strategy"};
    case "live_control":armed=!!p.enable;return {enabled:armed};
    case "reconcile":if(p.confirm)reconciled=true;return {matched:true,unknown_orders:0,explanation:"展示查核：模擬帳本與模擬庫存一致",position:position(),broker:{holdings:0,orders:[]},version:"showcase-reconcile"};
-   case "recovery_preview":return {version:"showcase-recovery",strategies:[{id:"showcase-strategy",name:created.name,mode:"live",status:"paused",local_quantity:0,broker_quantity:0,orders:[]}]};
+   case "recovery_preview":return {version:"showcase-recovery",strategies:[{id:"showcase-strategy",name:created.name,mode:"live",status:"paused",local_quantity:0,broker_quantity:0,orders:[]}],inventory:[{symbol:created.symbol,broker_quantity:0,allocated_quantity:0,pending:false,positions:[{strategy_id:"showcase-strategy",name:created.name,quantity:0}]}]};
    case "recovery_confirm":if(!armed||!p.confirm)throw Error("展示尚未完成實單與庫存確認");reconciled=true;active=!!p.start;return {results:[{id:"showcase-strategy",name:created.name,status:active?"active":"reconciled",message:"展示模擬庫存核對完成，已開始模擬行情監控"}]};
    case "start":if(!armed||!reconciled)throw Error("展示尚未完成確認流程");active=true;return {started:true};
    case "library":return p.operation==="list"?{entries:[]}:{id:"showcase-draft",revision:++draftRevision,entry:{id:"showcase-draft",revision:draftRevision},deleted:true};
@@ -39,7 +39,7 @@
   const path=new URL(String(url),location.href).pathname;
   try{
    let data;
-   if(path==="/api/session")data={token:"showcase-only",instance:"showcase",version:"0.1.17"};
+   if(path==="/api/session")data={token:"showcase-only",instance:"showcase",version:"0.1.18"};
    else if(path==="/api/state")data=snapshot();
    else if(path==="/api/diagnostics")data=diagnostics();
    else if(path.startsWith("/api/commands/")&&options.method==="POST"){

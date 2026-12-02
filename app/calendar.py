@@ -7,6 +7,9 @@ class MarketCalendar:
 
         self.calendar = xcals.get_calendar("XNYS", side="left")
 
+    def next_open(self, now: datetime) -> datetime:
+        return self.calendar.next_open(now).to_pydatetime()
+
     def is_open(self, now: datetime) -> bool:
         import pandas as pd
 

@@ -89,7 +89,7 @@
     "jedi": "0.20.0",
     "jinja2": "3.1.6",
     "kaleido": "0.1.0",
-    "kgi-us-grid-web": "0.1.17",
+    "kgi-us-grid-web": "0.1.18",
     "kgisuperpy": "2.1.2",
     "kiwisolver": "1.5.1",
     "korean-lunar-calendar": "0.4.0",
@@ -155,5 +155,5 @@
   "sac_compatibility": "NOT_TESTED",
   "schema_version": 1,
   "scope": "SOURCE_PACKAGE",
-  "version": "0.1.17"
+  "version": "0.1.18"
 }

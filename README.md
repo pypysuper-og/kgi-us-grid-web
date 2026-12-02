@@ -6,11 +6,11 @@
 ![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-2563eb)
 ![Python 3.12 · uv](https://img.shields.io/badge/Python-3.12%20%C2%B7%20uv-10b981)
 
-目前版本 **v0.1.17**（[版本下載與更新說明](https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.17)）。
+目前版本 **v0.1.18**（[版本下載與更新說明](https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.18)）。
 
 ## 三步開始
 
-1. [下載範例程式](https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.17/US-Grid-Workbench-0.1.17.zip)，解壓到可寫入的本機資料夾。
+1. [下載範例程式](https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.18/US-Grid-Workbench-0.1.18.zip)，解壓到可寫入的本機資料夾。
 2. 雙擊 **`start.vbs`**。缺少環境時自動準備 uv、Python 3.12 x64 與鎖定套件；完整時直接啟動。
 3. 桌面工作台開啟後，按「新增網格」選 **離線展示**，預覽、儲存並啟動策略，再用「離線行情」演練。
 

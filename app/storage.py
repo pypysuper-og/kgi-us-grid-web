@@ -214,6 +214,10 @@ class Store:
             day,
         )
 
+    def current_position_rows(self):
+        current_ids = {row["id"] for row in self.strategies() if row["status"] != "archived"}
+        return [row for row in self.report()["rows"] if row["strategy_id"] in current_ids]
+
     def report_summary(self):
         key = (self.db.execute("PRAGMA data_version").fetchone()[0],
                self.db.execute("SELECT value FROM display_revision").fetchone()[0])
@@ -228,7 +232,10 @@ class Store:
         return deepcopy(self._summary_cache)
 
     def display_orders(self):
-        pending = self.rows("SELECT * FROM orders WHERE status NOT IN ('filled','canceled','rejected','expired') OR unknown<>0")
+        pending = self.rows(
+            "SELECT * FROM orders WHERE (status NOT IN ('filled','canceled','rejected','expired') OR unknown<>0) "
+            "AND (status<>'not_sent' OR unknown<>0)"
+        )
         recent = self.rows("SELECT * FROM orders ORDER BY rowid DESC LIMIT 50")
         latest = self.rows(
             "SELECT o.* FROM strategies s JOIN orders o ON o.rowid="
@@ -319,7 +326,7 @@ class Store:
                 "THEN reason ELSE '重啟後請對帳' END WHERE status!='archived'"
             )
             self.db.execute(
-                "UPDATE orders SET unknown=1 WHERE status NOT IN ('filled','canceled','rejected','expired')"
+                "UPDATE orders SET unknown=1 WHERE status NOT IN ('filled','canceled','rejected','expired','not_sent')"
             )
             self.db.execute(
                 "UPDATE order_intents SET outcome='unknown' WHERE outcome IN ('prepared','dispatching','returned')"
@@ -399,6 +406,13 @@ class Store:
                     "provenance": "legacy_event",
                 }
         return evidence
+
+    def not_sent(self, intent_id):
+        with self.transaction():
+            self.db.execute("UPDATE order_intents SET outcome='not_sent' WHERE id=?", (intent_id,))
+            self.db.execute(
+                "UPDATE orders SET status='not_sent',unknown=0 WHERE id=?", (intent_id,)
+            )
 
     def mark_dispatch(self, oid):
         with self.transaction():

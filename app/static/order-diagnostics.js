@@ -14,7 +14,7 @@ async function openOrderDiagnostics(s,refresh=true,snapshotId=null){
   const counts=result.match_counts||{};
   if(counts.unmatched||counts.ambiguous||counts.conflict)body.append(el("p",`未配對 ${counts.unmatched||0}；多筆相符 ${counts.ambiguous||0}；識別／參數缺漏或衝突 ${counts.conflict||0}。已保存查核，請逐筆核對來源與時間；不會自動認領、重送或修改部位。`,"notice"));
   if(!result.available)body.append(el("p",result.error,"error"));
-  else if(!result.rows.length)body.append(el("p","本次報表未列出此商品；不代表未知委託未送出。","help"));
+  else if(!result.rows.length)body.append(el("p","券商本次當日委託報表未列出此商品。結果未明的委託仍保留原狀。","help"));
   if(!result.catalog.available)body.append(el("p",result.catalog.message,"help"));
   if(result.history?.length){
    const label=el("label","保存查核（最近 20 次；非即時）"),history=el("select");history.setAttribute("aria-label","保存查核時間");
@@ -28,8 +28,17 @@ async function openOrderDiagnostics(s,refresh=true,snapshotId=null){
    card.append(table(["原始序號","委託序號","正式單號","與本地帳本關係"],[[r.orig_seqnum||"未提供",r.seqnum||"未提供",r.orderno||"未提供",{matched:"識別相符（查詢不改帳）",other_strategy:"已歸屬此帳戶的其他策略",unmatched:"未配對／可能為外部委託",ambiguous:"多筆相符，需人工核對",conflict:"識別相符但參數缺漏或不符，需核對"}[r.match]]]));
    if(r.pairing)card.append(el("p",`配對來源：${r.pairing.basis==="manual"?"人工確認；不能當成原始送單識別證明":r.pairing.basis==="identity"?"已核對識別":"舊紀錄未註明"}。本地建立 ${timeLabel(r.pairing.local_created_at)}；配對確認 ${timeLabel(r.pairing.confirmed_at)}。`,"notice"));
    card.append(el("p",`委託 ${r.qty||"未知"} 股 × ${r.price||"未知"}；成交 ${r.exe_qty||"未知"} 股，均價 ${r.exe_avg_price||"未知"}；${r.exe_label}（${r.exe_status_code||"無狀態碼"}）`));
-   card.append(el("p",`錯誤碼：${r.order_err_code||"未提供"}；券商原因：${r.order_err_msg||"未提供"}`,r.order_err_code&&r.order_err_code!=="0"?"error":"help"));
-   card.append(el("p",`INI 說明：${r.ini_message||"沒有對照文字"}${r.ini_ambiguous?"（同碼有多筆定義，僅供輔助）":""}`,"help"));
+   const code=r.order_err_code?.trim(),reportedReason=r.order_err_msg?.trim();
+   if(["3","6","9"].includes(r.sales_status_code)&&(!code||code==="0")&&!reportedReason){
+    const failure={"0":"新單遭拒","1":"刪單失敗","2":"改單失敗"}[r.action]||"委託處理失敗";
+    card.append(el("p","券商報表顯示"+failure+"，未提供錯誤碼或原因。","error"));
+   }else if(reportedReason||(code&&code!=="0")){
+    const codeLabel=code&&code!=="0"?"券商錯誤碼 "+code+"。":"券商未提供錯誤碼。";
+    const reasonLabel=reportedReason?" 券商訊息「"+reportedReason+"」。":" 券商未提供原因文字。";
+    card.append(el("p",codeLabel+reasonLabel,"error"));
+   }
+   if(r.ini_ambiguous)card.append(el("p","errMsg.ini 對此代碼有多種說明，請以券商回覆為準。","help"));
+   else if(r.ini_message)card.append(el("p","errMsg.ini 代碼對照「"+r.ini_message+"」。","help"));
    card.append(el("small",`來源日期／時間：${r.trade_date||"未知"} ${r.create_time||""}（保留來源值，未推定時區）`));
    body.append(card);
   }

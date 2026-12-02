@@ -1,7 +1,7 @@
 from collections import OrderedDict
 from copy import deepcopy
 from contextlib import contextmanager, nullcontext
-from datetime import date
+from datetime import date, timedelta
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +12,8 @@ import time
 import uuid
 
 from .brokers.paper import PaperBroker
-from .brokers.superpy import SuperPyBroker
+from .brokers.superpy import RejectionDispatchChanged, SuperPyBroker
+from .brokers.snapshot_transport import SnapshotInterrupted
 from .brokers.order_diagnostics import report_matches
 from .calendar import MarketCalendar
 from .editor_library import EditorLibrary, reusable_params
@@ -36,6 +37,10 @@ from .market import MarketWatch
 from .storage import Store, encode
 from .recovery import Recovery, compatible
 from .audit import Audit, AuditUnavailable, COMMAND, observed, broker_reference
+
+
+class ShutdownBeforeDispatch(ValueError):
+    pass
 
 
 class Core:
@@ -71,6 +76,9 @@ class Core:
         self.account_limit = None
         self.fault = None
         self.closing = False
+        self.shutdown_requested = threading.Event()
+        self.shutdown_phase = lambda phase: None
+        self.authorize_dispatch = lambda action: None
         self.match_observations = {}
         self.recovery = Recovery(self)
         self.inventory_handoff = InventoryHandoff(self)
@@ -136,7 +144,7 @@ class Core:
         return row, StrategyInput.model_validate(row["params"])
 
     def handle(self, action, payload):
-        if self.closing and action != "shutdown":
+        if (self.closing or self.shutdown_requested.is_set()) and action != "shutdown":
             raise ValueError("程式正在結束")
         method = getattr(self, "cmd_" + action, None)
         if method is None:
@@ -329,11 +337,13 @@ class Core:
     def cmd_start(self, strategy_id, revision, confirm_live=False):
         self.recovery.take_over([strategy_id], "start")
         result = self.start_strategy(strategy_id, revision, confirm_live)
-        self.recovery.complete(strategy_id, restored_by="manual")
+        if not result.get("already_active"):
+            self.recovery.complete(strategy_id, restored_by="manual")
         return result
 
     def start_strategy(
-        self, strategy_id, revision, confirm_live=False, automatic=False, expected_generation=None
+        self, strategy_id, revision, confirm_live=False, automatic=False, expected_generation=None,
+        expected_order_observation=None, rejected_order_id=None,
     ):
         if self.fault:
             raise ValueError(self.fault)
@@ -354,8 +364,11 @@ class Core:
             if not confirm_live or not self.live_armed or self.broker.disconnected.is_set():
                 raise ValueError("請先在實單控制中明確啟用本次會話")
         rid = uuid.uuid4().hex
+        if automatic:
+            self.audit.require_writable()
         guard = self.recovery.start_guard(strategy_id) if automatic else nullcontext(True)
-        with guard as allowed:
+        order_guard = self.broker.connection_lock if expected_order_observation is not None else nullcontext()
+        with order_guard, guard as allowed:
             if automatic:
                 intent = self.reconnect_resume
                 same_account = (
@@ -375,16 +388,26 @@ class Core:
                     or self.broker.disconnected.is_set()
                 ):
                     raise ValueError("會話或帳戶已改變；本次查核不能恢復監控")
-                self.audit.require_writable()
+                if expected_order_observation is not None and (
+                    self.broker.order_observation(p.symbol) != expected_order_observation
+                    or not self.calendar.is_open(utcnow())
+                ):
+                    raise ValueError("查核期間的委託回報或交易時段已變更，請重新對帳")
+            started_at = utcnow().isoformat()
             with self.store.transaction():
                 self.store.db.execute(
                     "INSERT INTO strategy_runs VALUES(?,?,?,?,NULL,NULL)",
-                    (rid, strategy_id, revision, utcnow().isoformat()),
+                    (rid, strategy_id, revision, started_at),
                 )
                 self.store.db.execute(
                     "UPDATE strategies SET status='active',run_id=?,reason='' WHERE id=?", (rid, strategy_id)
                 )
                 self.store.event("start", "策略已啟動；等待新行情", strategy_id)
+            if expected_order_observation is not None:
+                self.recovery.states[strategy_id]["next_quote"] = {
+                    "run_id": rid, "after": started_at, "order_observation": expected_order_observation,
+                    "order_id": rejected_order_id,
+                }
         self.quotes.pop(strategy_id, None)
         self.quote_warnings.pop(strategy_id, None)
         return {"run_id": rid}
@@ -411,8 +434,11 @@ class Core:
             self.store.event(
                 "stop", "停止新單，" + ("撤銷本策略未成交單" if cancel else "保留未成交單"), strategy_id
             )
+        self.recovery.states.get(strategy_id, {}).pop("next_quote", None)
         outcomes = []
         if cancel:
+            if p.mode == "live":
+                self.authorize_dispatch("cancel")
             self.sync_reports(row["owner"], p.mode)
             for order in self.store.pending(strategy_id):
                 if p.mode == "live" and not order["broker_org"]:
@@ -423,33 +449,35 @@ class Core:
                 existing = self.store.rows(
                     "SELECT * FROM order_intents WHERE parent_id=? AND kind='cancel'", (order["id"],)
                 )
-                if existing:
+                if existing and existing[0]["outcome"] != "not_sent":
                     outcomes.append({"order": order["id"], "result": "撤單已送過，請查核而非重送"})
                     continue
-                cid = uuid.uuid4().hex
+                cid = existing[0]["id"] if existing else uuid.uuid4().hex
                 with self.store.transaction():
-                    self.store.db.execute(
-                        "INSERT INTO order_intents VALUES(?,?,?,?,?,?,?)",
-                        (
-                            cid,
-                            strategy_id,
-                            "cancel",
-                            order["id"],
-                            "cancel:" + order["id"],
-                            "dispatching",
-                            utcnow().isoformat(),
-                        ),
-                    )
+                    if existing:
+                        self.store.db.execute("UPDATE order_intents SET outcome='dispatching' WHERE id=?", (cid,))
+                    else:
+                        self.store.db.execute(
+                            "INSERT INTO order_intents VALUES(?,?,?,?,?,?,?)",
+                            (cid, strategy_id, "cancel", order["id"], "cancel:" + order["id"],
+                             "dispatching", utcnow().isoformat()),
+                        )
                 try:
                     if p.mode == "live":
                         self.audit.emit("effect_dispatch", kind="cancel", order_id=order["id"], intent_id=cid)
                         self.audit.require_writable()
+                        self.authorize_dispatch("cancel")
                         self.broker.cancel(order["broker_org"])
                         self.audit.emit("effect_returned", kind="cancel", order_id=order["id"], intent_id=cid)
                     else:
                         self.paper(row["owner"]).cancel(order["broker_org"])
                         self.save_book(row["owner"])
                     outcomes.append({"order": order["id"], "result": "已要求撤單；以回報為準"})
+                except ShutdownBeforeDispatch as exc:
+                    self.store.not_sent(cid)
+                    self.audit.emit("cancel_not_dispatched", order_id=order["id"], reason=str(exc))
+                    outcomes.append({"order": order["id"], "result": str(exc)})
+                    break
                 except Exception as exc:
                     with self.store.transaction():
                         self.store.db.execute("UPDATE order_intents SET outcome='unknown' WHERE id=?", (cid,))
@@ -483,6 +511,8 @@ class Core:
         return {"symbol": symbol, "price": str(value)}
 
     def on_quote(self, sid, revision, quote, fill_limit=None):
+        if self.shutdown_requested.is_set():
+            return
         row, p = self.params(sid)
         if revision != row["revision"] or quote.generation != self.generation or quote.symbol != p.symbol:
             return
@@ -494,6 +524,9 @@ class Core:
             return
         if not quote.fresh(utcnow(), p.quote_max_age):
             self.quote_warning(sid, "暫無新行情；保持監控，收到有效行情後繼續評估")
+            return
+        recovery_fence = self.recovery.states.get(sid, {}).get("next_quote")
+        if not self.recovery.accepts_quote_after_rejection(row, quote, recovery_fence):
             return
         if p.pause_buys_below_lower and p.direction in ("both", "buy") and quote.price < p.lower_price:
             self.quote_warning(
@@ -538,9 +571,17 @@ class Core:
             if self.session_order_limit is not None and self.session_order_count >= self.session_order_limit:
                 self.fail(sid, "已達本次會話實單筆數上限")
                 return
+            held = self.broker.holdings(p.symbol) if side == "sell" else None
+            reports = self.broker.reports() if side == "sell" or recovery_fence else ()
+            if recovery_fence:
+                original = next((o for o in self.store.orders(sid) if o["id"] == recovery_fence["order_id"]), None)
+                if (
+                    not original or original["status"] != "rejected" or original["unknown"] or original["filled"]
+                    or self.broker.rejection_has_conflicting_reports(original, reports=reports, require_rejected=True)
+                ):
+                    self.recovery.pause_after_rejection(sid, "委託遭拒後原單回報已變更或無法確認，請重新對帳")
+                    return
             if side == "sell":
-                held = self.broker.holdings(p.symbol)
-                reports = self.broker.reports()
                 reserved = sum(
                     max(0, r["quantity"] - r["filled"])
                     for r in reports
@@ -630,6 +671,12 @@ class Core:
                 "session_orders_limit": self.session_order_limit if p.mode == "live" else None,
             },
         }
+        if not self.recovery.accepts_quote_after_rejection(row, quote, recovery_fence):
+            return
+        expires_at = (
+            min(quote.source_time, quote.received_time) + timedelta(seconds=p.quote_max_age)
+            if recovery_fence else None
+        )
         order = self.store.prepare(sid, side, price, decision)
         self.audit.emit("order_decision", order_id=order["id"], strategy_id=sid, decision=decision)
         self.audit.emit(
@@ -652,7 +699,10 @@ class Core:
             self.audit.require_writable()
         try:
             if p.mode == "live":
-                org, bid = self.broker.create(order, order["settlement_currency"])
+                self.authorize_dispatch("create")
+                org, bid = self.broker.create(
+                    order, order["settlement_currency"], recovery_fence=recovery_fence, expires_at=expires_at
+                )
             else:
                 org, bid = self.paper(row["owner"]).create(order)
                 self.save_book(row["owner"])
@@ -667,11 +717,22 @@ class Core:
             if p.mode != "live":
                 self.paper(row["owner"]).quote(p.symbol, quote.price, fill_limit)
                 self.save_book(row["owner"])
-            self.sync_reports(row["owner"], p.mode)
+            if not self.shutdown_requested.is_set():
+                self.sync_reports(row["owner"], p.mode)
+        except (ShutdownBeforeDispatch, RejectionDispatchChanged) as exc:
+            self.session_order_count -= 1
+            self.store.not_sent(order["id"])
+            if isinstance(exc, RejectionDispatchChanged):
+                self.recovery.pause_after_rejection(sid, str(exc))
+            self.audit.emit("effect_not_dispatched", order_id=order["id"], reason=str(exc))
         except MemoryError as exc:
             self.recovery.system_error(row, exc, "order_result")
         except Exception:
             self.fail(sid, "送單結果未明，保留意圖與保留量，請對帳")
+        finally:
+            state = self.recovery.states.get(sid, {})
+            if recovery_fence and recovery_fence.get("committed") and state.get("next_quote") is recovery_fence:
+                state.pop("next_quote")
 
     def sync_reports(self, owner, mode):
         reports = self.broker.reports() if mode == "live" else self.paper(owner).reports()
@@ -730,6 +791,19 @@ class Core:
             except ValueError:
                 self.fail(order["strategy_id"], "券商委託身分衝突；保留未知，請查單")
                 continue
+            new_rejection = report["status"] == "rejected" and (order["status"] != "rejected" or order["unknown"])
+            message = (report.get("message") or "").strip(" \t\r\n|")
+            was_pending = order["status"] not in TERMINAL or order["unknown"]
+            saved = (
+                self.store.strategy(order["strategy_id"])
+                if mode == "live" and new_rejection and was_pending and not message else None
+            )
+            order_observation = self.broker.order_observation(order["symbol"]) if saved else None
+            raw_status = report.get("raw_status", report["status"])
+            if message and message not in raw_status:
+                raw_status += "：" + message
+            elif order["status"] == report["status"] == "rejected" and not message and not order["unknown"]:
+                raw_status = order["raw_status"] or raw_status
             try:
                 self.store.apply_report(
                     order["id"],
@@ -737,26 +811,16 @@ class Core:
                     report["filled"],
                     report["filled_value"],
                     report["time"],
-                    report.get("raw_status", report["status"])
-                    + (
-                        "：" + report["message"]
-                        if report.get("message") and report["message"] not in report.get("raw_status", "")
-                        else ""
-                    ),
+                    raw_status,
                     report["broker_org"],
                     report["broker_id"],
                     source_time=report.get("source_time", ""),
                 )
                 terminal_stopped = mode == "live" and self.recovery.stop_for_terminal_report(order, report)
-                if (
-                    not terminal_stopped
-                    and report["status"] == "rejected"
-                    and (order["status"] != "rejected" or order["unknown"])
-                ):
-                    self.fail(
-                        order["strategy_id"],
-                        "委託遭拒：" + (report.get("message") or "未取得原因，請查詢券商委託"),
-                    )
+                if not terminal_stopped and new_rejection:
+                    self.fail(order["strategy_id"], "委託遭拒：" + (message or "未取得原因，請查詢券商委託"))
+                    if saved:
+                        self.recovery.queue_rejection_check(saved, order, report, order_observation)
                 if mode != "live" and report["status"] in TERMINAL and report["filled"]:
                     fee_exists = self.store.rows(
                         "SELECT id FROM ledger_entries WHERE kind='fee' AND data LIKE ?",
@@ -854,7 +918,7 @@ class Core:
         result["symbol"] = p.symbol
         result["note"] = "僅查詢此帳戶此商品報表；不以商品價格猜配，不自動改帳、重送或撤單。"
         result["coverage_note"] = (
-            "只代表查詢當時券商回傳的報表，不能證明歷史委託全數齊備；均價空白或0不覆寫既有成交。"
+            "券商報表只提供美股當日最新委託與成交。已保存的查核是本機快照。均價空白或 0 時保留既有成交資料。"
         )
         result["match_counts"] = {
             label: sum(r["match"] == label for r in result["rows"])
@@ -944,6 +1008,8 @@ class Core:
         if not self.live_armed or self.fault:
             raise ValueError("請先啟用本次實單並排除故障")
         q = self.broker.quote(p.symbol, self.generation)
+        if self.shutdown_requested.is_set():
+            raise ShutdownBeforeDispatch("關閉已受理；本機未送出")
         action = grid_action(p, decimal(row["anchor"]), self.store.position(row["id"])["quantity"], q.price)
         if (
             not q.fresh(utcnow(), p.quote_max_age)
@@ -978,7 +1044,7 @@ class Core:
             snapshot = self.broker.positions()
             allocated = sum(
                 r["quantity"]
-                for r in self.store.report()["rows"]
+                for r in self.store.current_position_rows()
                 if r["owner"] == row["owner"] and r["symbol"] == p.symbol
             )
             held = self.broker.holdings(p.symbol, snapshot)
@@ -998,7 +1064,10 @@ class Core:
         unknown = [o for o in self.store.pending(strategy_id) if o["unknown"]]
         fingerprint = hashlib.sha256(
             encode(
-                [snapshot, self.store.position(strategy_id), self.store.orders(strategy_id), row["revision"]]
+                [
+                    snapshot, self.store.position(strategy_id), self.store.orders(strategy_id),
+                    row["revision"], allocated if p.mode == "live" else expected,
+                ]
             ).encode()
         ).hexdigest()
         result = {
@@ -1112,6 +1181,8 @@ class Core:
         return {"scheduled": True}
 
     def recover_connection(self, now=None):
+        if self.shutdown_requested.is_set():
+            return
         realtime = now is None
         now = time.monotonic() if now is None else now
         if (
@@ -1121,6 +1192,7 @@ class Core:
         ):
             return
         if self.reconnect_due is None:
+            self.recovery.invalidate_rejection_recoveries()
             if self.reconnect_resume is None:
                 self.reconnect_resume = {
                     "owner": self.owner,
@@ -1356,19 +1428,24 @@ class Core:
         self.recovery.take_over(["*"], "shutdown")
         self.reconnect_resume = None
         self.reconnect_enabled = False
+        self.shutdown_phase("stopping")
         outcomes = {}
-        for row in self.store.strategies():
-            if row["status"] == "active" or self.store.pending(row["id"]):
-                # Stop new effects first, including strategies owned by another account.
-                self.cmd_stop(row["id"], False)
-                if cancel:
-                    try:
-                        result = self.cmd_stop(row["id"], True)
-                        outcomes.update({o["order"]: o["result"] for o in result["orders"]})
-                    except Exception as exc:
-                        reason = self.audit.redactor.text(str(exc))[:500]
-                        for order in self.store.pending(row["id"]):
-                            outcomes[order["id"]] = "撤單未確認：" + reason
+        to_stop = [
+            row["id"] for row in self.store.strategies()
+            if row["status"] == "active" or self.store.pending(row["id"])
+        ]
+        for sid in to_stop:
+            self.cmd_stop(sid, False)
+        if cancel:
+            self.shutdown_phase("cancelling")
+            for sid in to_stop:
+                try:
+                    result = self.cmd_stop(sid, True)
+                    outcomes.update({o["order"]: o["result"] for o in result["orders"]})
+                except Exception as exc:
+                    reason = self.audit.redactor.text(str(exc))[:500]
+                    for order in self.store.pending(sid):
+                        outcomes[order["id"]] = "撤單未確認：" + reason
         unresolved = [
             {
                 k: o[k]
@@ -1393,14 +1470,19 @@ class Core:
             if o["mode"] == "live"
         ]
         self.audit.emit("shutdown_pending_orders", cancel_requested=cancel, orders=unresolved)
+        self.shutdown_phase("market_cleanup")
         self.release_market()
+        self.shutdown_phase("logging_out")
         self.broker.logout()
+        self.shutdown_phase("cleanup")
         self.audit.emit("shutdown_ready", logout_confirmed=True, unresolved_orders=unresolved)
         self.closing = True
         self.stage = "程式即將結束；歷史與帳本已保存"
         return {"shutdown": True, "logout_confirmed": True, "unresolved_orders": unresolved}
 
     def tick(self):
+        if self.shutdown_requested.is_set():
+            return
         self.audit.retry_pending()
         for row in self.store.strategies():
             if (
@@ -1414,6 +1496,8 @@ class Core:
         self.recovery.retry()
         if self.owner:
             self.update_market()
+        if self.shutdown_requested.is_set():
+            return
         if not self.owner or (time.monotonic() - self.last_poll < 3 and not self.broker.dirty.is_set()):
             return
         self.broker.dirty.clear()
@@ -1429,8 +1513,12 @@ class Core:
             if any(o["owner"] == f"{mode}:{self.owner}" for o in self.store.pending()):
                 self.sync_reports(f"{mode}:{self.owner}", mode)
         for symbol in watch_symbols:
+            if self.shutdown_requested.is_set():
+                return
             try:
                 quote = self.broker.quote(symbol, self.generation)
+            except SnapshotInterrupted:
+                return
             except MemoryError as exc:
                 for s in active:
                     if s["params"]["symbol"] == symbol:
@@ -1532,8 +1620,9 @@ class Core:
 
     def close(self):
         try:
-            self.release_market()
-            self.broker.logout()
+            if not self.closing:
+                self.release_market()
+                self.broker.logout()
         finally:
             self.store.close()
 
@@ -1555,6 +1644,14 @@ class Service:
         self.results = OrderedDict()
         self.seen = set()
         self.lock = threading.Lock()
+        self.work_available = threading.Condition(self.lock)
+        self.shutdown_requested = threading.Event()
+        self.shutdown_request = None
+        self.shutdown_progress = None
+        self.shutdown_since = None
+        self.active_sdk = None
+        self.interrupt_snapshot = lambda: None
+        self.force_scheduled = False
         self.state = {
             "stage": "初始化中",
             "strategies": [],
@@ -1593,35 +1690,112 @@ class Service:
     def submit(self, action, payload, request_id):
         if len(request_id) > 80 or not request_id:
             raise ValueError("缺少操作識別")
-        with self.lock:
+        with self.work_available:
+            if action == "shutdown" and self.shutdown_request:
+                return self.shutdown_request[0]
             if request_id in self.results:
+                if action == "shutdown" or self.results[request_id].get("action") not in (None, action):
+                    raise ValueError("操作識別已用於另一項操作")
                 return request_id
             if request_id in self.seen:
                 raise ValueError("操作紀錄已過期；請查核結果，不可重送")
             if self.error or not self.thread.is_alive():
                 raise ValueError("背景服務未運作，請保留資料並重新啟動")
-            if self.stop_event.is_set() or self.state.get("closing"):
+            if self.stop_event.is_set() or self.shutdown_requested.is_set() or self.state.get("closing"):
                 raise ValueError("程式正在關閉")
+            if action == "shutdown":
+                cancel = payload.get("cancel", False)
+                if not isinstance(cancel, bool) or payload.keys() - {"cancel"}:
+                    raise ValueError("請明確選擇是否嘗試撤單")
+                self.shutdown_request = (request_id, cancel)
+                self.shutdown_since = time.monotonic()
+                self.shutdown_requested.set()
+                self._shutdown_phase("accepted")
+                self.results[request_id] = {"id": request_id, "status": "queued", "action": action}
+                self.seen.add(request_id)
+                self.interrupt_snapshot()
+                self.work_available.notify()
+                return request_id
             if self.commands.full():
                 raise ValueError("命令佇列已滿，請稍後查核")
             self.results[request_id] = {"id": request_id, "status": "queued", "action": action}
             self.seen.add(request_id)
-            self.audit.emit("command_received", command_id=request_id, action=action)
             self.results[request_id]["recovery_targets"] = Recovery.manual_targets(
                 action, payload, self.state.get("orders", [])
             )
             self.commands.put_nowait((request_id, action, payload))
+            self.work_available.notify()
         return request_id
+
+    def _shutdown_phase(self, phase):
+        self.shutdown_progress = {
+            "phase": phase, "since": utcnow().isoformat(),
+            "id": self.shutdown_request[0], "cancel": self.shutdown_request[1],
+        }
+
+    def set_shutdown_phase(self, phase):
+        with self.lock:
+            if self.shutdown_request:
+                self._shutdown_phase(phase)
+
+    def set_sdk_operation(self, operation):
+        with self.lock:
+            self.active_sdk = operation
+
+    @contextmanager
+    def dispatch_guard(self, action):
+        with self.lock:
+            if self.stop_event.is_set():
+                raise ShutdownBeforeDispatch("程式正在關閉；本機未送出")
+            if self.shutdown_requested.is_set():
+                cid, cancel = self.shutdown_request
+                if action != "cancel" or not cancel or COMMAND.get() != cid:
+                    raise ShutdownBeforeDispatch("關閉已受理；本機未送出")
+            yield
+
+    def authorize_dispatch(self, action):
+        with self.dispatch_guard(action):
+            pass
+
+    def _progress_snapshot(self):
+        if self.shutdown_progress is None:
+            return None
+        progress = {**self.shutdown_progress, "sdk_operation": self.active_sdk}
+        progress["force_available"] = self._force_available()
+        return progress
+
+    def _force_available(self):
+        return bool(
+            self.error or (self.ready.is_set() and not self.thread.is_alive()
+                           and not self.cleanup_complete.is_set())
+            or (self.shutdown_request and (
+                self.results[self.shutdown_request[0]]["status"] == "error"
+                or (not self.cleanup_complete.is_set() and time.monotonic() - self.shutdown_since >= 15)
+            ))
+        )
+
+    def schedule_force_shutdown(self):
+        with self.lock:
+            if self.force_scheduled:
+                return False
+            if not self._force_available():
+                raise ValueError("請先等待正常關閉，或查核目前錯誤")
+            self.force_scheduled = True
+            return True
 
     def get_state(self):
         with self.lock:
-            return deepcopy(self.state)
+            state = deepcopy(self.state)
+            if self.shutdown_requested.is_set():
+                state.update(live_available=False, shutdown_progress=self._progress_snapshot())
+            state["force_shutdown_available"] = self._force_available()
+            return state
 
     @contextmanager
     def recovery_guard(self, sid):
         # Submission and automatic activation share this lock. No SDK call runs under it.
         with self.lock:
-            allowed = not any(
+            allowed = not self.shutdown_requested.is_set() and not any(
                 row["status"] in {"queued", "running"}
                 and ("*" in row.get("recovery_targets", []) or sid in row.get("recovery_targets", []))
                 for row in self.results.values()
@@ -1630,7 +1804,35 @@ class Service:
 
     def get_result(self, cid):
         with self.lock:
-            return deepcopy(self.results.get(cid))
+            result = deepcopy(self.results.get(cid))
+            if result and self.shutdown_request and cid == self.shutdown_request[0]:
+                result["shutdown_progress"] = self._progress_snapshot()
+            return result
+
+    def next_command(self):
+        with self.work_available:
+            def shutdown_queued():
+                return (self.shutdown_request
+                        and self.results[self.shutdown_request[0]]["status"] == "queued")
+
+            self.work_available.wait_for(
+                lambda: self.stop_event.is_set() or shutdown_queued() or not self.commands.empty(),
+                timeout=0.25,
+            )
+            if self.stop_event.is_set():
+                return None, None, None
+            if shutdown_queued():
+                cid, cancel = self.shutdown_request
+                action, payload = "shutdown", {"cancel": cancel}
+                self._shutdown_phase("stopping")
+            else:
+                try:
+                    cid, action, payload = self.commands.get_nowait()
+                except queue.Empty:
+                    return None, None, None
+            self.results[cid]["status"] = "running"
+            self.state["stage"] = "處理中：" + action
+            return cid, action, payload
 
     def publish_core(self, core):
         state = core.snapshot()
@@ -1650,22 +1852,28 @@ class Service:
             core.audit = self.audit
             core.broker.audit = self.audit
             core.store.audit = self.audit
+            core.shutdown_requested = self.shutdown_requested
+            core.shutdown_phase = self.set_shutdown_phase
+            core.authorize_dispatch = self.authorize_dispatch
+            if isinstance(core.broker, SuperPyBroker):
+                self.interrupt_snapshot = core.broker.snapshot_transport.interrupt
+                core.broker.sdk_operation = self.set_sdk_operation
+                core.broker.authorize_dispatch = self.authorize_dispatch
+                core.broker.dispatch_guard = self.dispatch_guard
             core.recovery.start_guard = self.recovery_guard
             core.recovery.publish = lambda: self.publish_core(core)
             self.state = core.snapshot()
             self.audit.emit("actor_ready", elapsed_seconds=round(time.monotonic() - initialized_at, 3))
             self.ready.set()
             while not self.stop_event.is_set():
-                try:
-                    cid, action, payload = self.commands.get(timeout=0.25)
-                except queue.Empty:
-                    cid = None
+                cid, action, payload = self.next_command()
                 if cid:
                     context = COMMAND.set(cid)
+                    # Keep receipt writes on the actor, outside the admission lock.
+                    self.audit.emit("command_received", action=action)
+                    if action == "shutdown":
+                        self._retire_commands(cid, retire_running=False)
                     self.audit.emit("command_started", action=action)
-                    with self.lock:
-                        self.results[cid]["status"] = "running"
-                        self.state["stage"] = "處理中：" + action
                     try:
                         value = core.handle(action, payload)
                         result = {"id": cid, "status": "done", "result": value}
@@ -1708,8 +1916,9 @@ class Service:
                     if core.closing:
                         break  # No queued trading command may run after shutdown.
                 try:
-                    if not core.closing:
-                        core.tick()
+                    if self.shutdown_requested.is_set() or self.stop_event.is_set():
+                        continue
+                    core.tick()
                     state = core.snapshot()
                     with self.lock:
                         self.state = state
@@ -1728,6 +1937,8 @@ class Service:
         finally:
             self._retire_commands(shutdown_result[0] if shutdown_result else None)
             cleanup_ok = False
+            if shutdown_result:
+                self.set_shutdown_phase("cleanup")
             try:
                 if core:
                     core.close()
@@ -1751,6 +1962,7 @@ class Service:
             if shutdown_result:
                 with self.lock:
                     self.results[cid] = result
+                    self._shutdown_phase("done" if cleanup_ok else "cleanup_failed")
 
     def _publish_failure(self, exc):
         self.error = exc
@@ -1758,10 +1970,11 @@ class Service:
             self.state["fault"] = "背景服務已停止；請保留資料並核對操作結果，不要重送交易"
             self.state["stage"] = "背景服務已停止，等待人工查核"
 
-    def _retire_commands(self, shutdown_id=None):
+    def _retire_commands(self, shutdown_id=None, *, retire_running=True):
         # Every actor exit retires admitted work, including failures before a
         # completed command could publish its snapshot. Never infer no effect
         # for a command that had already started.
+        retired = []
         while True:
             try:
                 queued_id, action, payload = self.commands.get_nowait()
@@ -1775,10 +1988,15 @@ class Service:
                     "outcome": "not_executed",
                     "message": "程式已停止接收操作；此排隊命令未執行",
                 }
+            retired.append({"command_id": queued_id, "action": action})
+        if retired:
+            # Record skipped commands together so shutdown does not sync once per item.
             self.audit.emit(
-                "command_canceled_by_shutdown" if shutdown_id is not None else "command_canceled_by_actor_stop",
-                command_id=queued_id, action=action,
+                "commands_canceled_by_shutdown" if shutdown_id is not None else "commands_canceled_by_actor_stop",
+                commands=retired,
             )
+        if not retire_running:
+            return
         with self.lock:
             interrupted = [pending_id for pending_id, row in self.results.items()
                            if row["status"] == "running" and (shutdown_id is None or pending_id != shutdown_id)]
@@ -1793,7 +2011,10 @@ class Service:
             self.audit.emit("command_outcome_unknown", command_id=pending_id)
 
     def close(self):
-        self.stop_event.set()
+        with self.work_available:
+            self.stop_event.set()
+            self.interrupt_snapshot()
+            self.work_available.notify_all()
         self.thread.join(timeout=10)
         if self.thread.is_alive():
             raise RuntimeError("SDK 尚未返回；不可宣稱已安全關閉")

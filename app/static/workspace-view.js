@@ -1,7 +1,7 @@
 "use strict";
 // Read-only presentation. These models never submit orders or change strategy parameters.
 const WorkspaceView = (() => {
- const terminal = new Set(["filled", "canceled", "rejected", "expired"]);
+ const terminal = new Set(["filled", "canceled", "rejected", "expired", "not_sent"]);
  const cents = value => Math.round(Number(value) * 100);
  const money = value => Number(value).toLocaleString("zh-TW", {minimumFractionDigits:2, maximumFractionDigits:2});
  function gridModel(params, anchor, inventory, priceGap=null) {
@@ -41,6 +41,29 @@ const WorkspaceView = (() => {
   const entry=state.market?.[s.params.symbol],q=entry?.quote;
   return q?{...q,status:entry.status,label:q.kind==="trade"?"最後成交價":q.kind==="snapshot"?"快照參考價":"參考價（非新成交）"}:null;
  }
+ function describeRejection(s,state,recovery,result){
+  if(s.mode!=="live"||s.reconciled)return null;
+  if(recovery?.origin==="rejection"){
+   if(recovery.state==="checking")return result("recovering","券商拒單，正在查核原單","依原始委託序號查詢拒單原因與成交股數。查核期間策略保持暫停。","waiting");
+   if(recovery.state==="retry_wait"){
+    const time=recovery.retry_at?new Date(recovery.retry_at).toLocaleString("zh-TW",{timeZone:"Asia/Taipei",hour12:false}):"";
+    const next=time?"台灣時間 "+time+" 再查核一次。":"下次正常開盤時再查核一次。";
+    return result("recovery_wait","券商拒單，等候美股開盤",[recovery.cause,next].filter(Boolean).join("。"),"waiting");
+   }
+   if(recovery.state==="connection_wait")return result("recovery_connection","券商拒單，等待交易連線","交易連線恢復後接續原單查核。","waiting");
+   if(recovery.state==="manual")return result("manual","券商拒單，策略保持暫停",s.reason||recovery.message||"請先查單，再核對庫存。","warning");
+  }
+  if(!s.reason?.startsWith("委託遭拒")&&s.reason!=="重啟後請對帳")return null;
+  const prior=(state.orders||[]).filter(o=>o.strategy_id===s.id).at(-1);
+  if(prior?.status!=="rejected"||prior.unknown)return null;
+  const recorded="本機帳本記錄成交 "+prior.filled+" 股。";
+  if(s.reason==="重啟後請對帳"){
+   const raw=prior.raw_status?" 帳本回報「"+prior.raw_status+"」。":"";
+   return result("reconcile","上次委託遭拒，重啟後待對帳",recorded+raw+" 請查單並核對庫存。","warning");
+  }
+  const detail=s.reason==="委託遭拒：未取得原因，請查詢券商委託"?"本機尚未取得拒單代碼及原因。請用「查單」核對。":s.reason;
+  return result("reconcile","券商拒單，策略已暫停",recorded+" "+detail,"warning");
+ }
  function describeStrategy(s,state,now=Date.now(),backendLost=false) {
   const p=s.params,position=(state.report?.rows||[]).find(r=>r.strategy_id===s.id),grid=gridModel(p,s.anchor,position?.quantity??p.initial_inventory);
   const pending=pendingOrders(s,state),engine=state.quotes?.[s.id];
@@ -66,10 +89,15 @@ const WorkspaceView = (() => {
     const blocked=s.reason?.split("背景查核待處理：")[1];
     return result("system_error",cause,detail+difference+(blocked?` 上次查核：${blocked}`:""),"warning");
    }
+   const rejection=describeRejection(s,state,recovery,result);
+   if(rejection)return rejection;
    if(recovery?.state==="checking")return result("recovering","監控已暫停，正在背景查核",`查核完成前尚未恢復監控。${s.reason?`上次查核：${s.reason}`:""}`,"waiting");
+
    if(recovery?.state==="retry_wait")return result("recovery_wait","等待下一次自動查核",`${s.reason||recovery.message||""} 第 ${recovery.attempt} 次查核未通過；${recovery.retry_at?`下次 ${new Date(recovery.retry_at).toLocaleString("zh-TW",{hour12:false})} 自動查核；`:""}差異排除後自動恢復。`,"waiting");
    if(recovery?.state==="connection_wait")return result("recovery_connection","等待券商重連後查核",s.reason||"","waiting");
    if(recovery?.state==="manual")return result("manual","已交由您處理，背景自動恢復已停止",s.reason||"請核對委託及庫存。","warning");
+   if(s.mode==="live"&&!s.reconciled)return result("reconcile",s.run_id?"待查核・待啟動":"待啟動・需查核",s.reason||"按「查核並啟動」核對委託及持股。");
+   if(s.mode==="live"&&s.reconciled&&!s.reason)return result("paused","已對帳・待啟動","按「啟動」並確認正式監控。");
    return result(s.reconciled?"paused":"reconcile",s.reconciled?"等待手動啟動":"策略暫停，等待對帳與確認",s.reason||"儲存參數不會自動啟動策略。");
   }
   const today=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Taipei",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date(now));

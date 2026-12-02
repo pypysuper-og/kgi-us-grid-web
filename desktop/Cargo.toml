@@ -1,6 +1,6 @@
 [package]
 name = "us-grid-desktop"
-version = "0.1.17"
+version = "0.1.18"
 edition = "2024"
 description = "WebView2 desktop host for the US grid workbench"
 license = "MIT"

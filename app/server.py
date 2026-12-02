@@ -161,6 +161,7 @@ def create_app(path=None, service_factory=Service):
     app.state.service = service
     app.state.instance = instance
     app.state.shutdown_callback = None
+    app.state.force_shutdown_callback = None
     app.state.activate_callback = None
     app.state.presentation_mode = "browser"
     app.state.desktop_ready = False
@@ -227,7 +228,10 @@ def create_app(path=None, service_factory=Service):
 
     @app.get("/api/session")
     def session():
-        return {"token": token, "instance": instance, "version": "0.1.17"}
+        return {
+            "token": token, "instance": instance, "version": "0.1.18",
+            "force_shutdown_supported": app.state.force_shutdown_callback is not None,
+        }
 
     @app.get("/api/health")
     def health():
@@ -236,7 +240,7 @@ def create_app(path=None, service_factory=Service):
             "product": "kgi-us-grid-web",
             "protocol": 1,
             "instance": instance,
-            "version": "0.1.17",
+            "version": "0.1.18",
             "pid": os.getpid(),
             "runtime_id": runtime_identity(directory),
             "ready": service.thread.is_alive() and not service.stop_event.is_set() and service.error is None,
@@ -282,7 +286,27 @@ def create_app(path=None, service_factory=Service):
             cid = service.submit(action, body.payload, body.request_id)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
-        return {"command_id": cid, "status": "queued"}
+        result = service.get_result(cid) if action == "shutdown" else None
+        return {
+            "command_id": cid,
+            "status": result["status"] if result else "queued",
+            **({"shutdown_progress": result["shutdown_progress"]} if result else {}),
+        }
+
+    @app.post("/api/shutdown/force", status_code=202)
+    async def force_shutdown(body: dict):
+        if body != {"confirm": True, "instance": instance} or body.get("confirm") is not True:
+            raise HTTPException(409, "請確認強制關閉這一個工作台")
+        callback = app.state.force_shutdown_callback
+        if callback is None:
+            raise HTTPException(409, "此工作台沒有啟用強制關閉")
+        try:
+            scheduled = service.schedule_force_shutdown()
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if scheduled:
+            asyncio.get_running_loop().call_later(0.3, callback)
+        return {"force_shutdown": "requested"}
 
     @app.get("/api/commands/{cid}")
     async def command_result(cid: str):

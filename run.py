@@ -1,6 +1,7 @@
 """Start one loopback-only process. No automatic brokerage login."""
 
 import argparse
+import os
 from pathlib import Path
 import socket
 import threading
@@ -94,6 +95,29 @@ def main():
         )
     )
     app.state.shutdown_callback = lambda: setattr(server, "should_exit", True)
+    desktop_host = None
+
+    def force_shutdown():
+        service = app.state.service
+        if service.cleanup_complete.is_set() and service.get_state().get("closing"):
+            server.should_exit = True
+            return
+        try:
+            receipt = threading.Thread(
+                target=service.audit.emit, args=("force_shutdown_requested",),
+                kwargs={"cleanup_confirmed": False}, daemon=True,
+            )
+            try:
+                receipt.start()
+                receipt.join(timeout=0.15)
+            except RuntimeError:
+                pass  # A diagnostic thread is optional during forced exit.
+            if isinstance(desktop_host, TauriHost) and desktop_host.child is not None:
+                desktop_host.child.terminate()
+        finally:
+            os._exit(2)
+
+    app.state.force_shutdown_callback = force_shutdown
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     finished = threading.Event()
     stage = "listen"
@@ -151,7 +175,8 @@ def main():
                 if not server.started:
                     raise RuntimeError("後端未完成啟動")
                 host_type = TauriHost if args.desktop_engine == "tauri" else DesktopHost
-                host_type(app, finished).run(url)
+                desktop_host = host_type(app, finished)
+                desktop_host.run(url)
             finally:
                 server.should_exit = True
                 worker.join(15)

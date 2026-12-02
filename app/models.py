@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 ZERO = Decimal("0")
 ET = ZoneInfo("America/New_York")
 TW = ZoneInfo("Asia/Taipei")
-TERMINAL = {"filled", "canceled", "rejected", "expired"}
+TERMINAL = {"filled", "canceled", "rejected", "expired", "not_sent"}
 
 
 def utcnow() -> datetime:

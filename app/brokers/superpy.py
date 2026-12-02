@@ -1,13 +1,15 @@
 from contextlib import redirect_stdout, redirect_stderr, contextmanager, nullcontext
 from datetime import datetime, timezone
+from importlib.metadata import version
 import threading
 import re
 from zoneinfo import ZoneInfo
 from types import SimpleNamespace
-from collections import deque
+from collections import Counter, deque
 import time
 from ..audit import ScreenStream, observed, broker_reference
 from .order_diagnostics import error_catalog, normalize_rows
+from .snapshot_transport import SnapshotTransport
 
 from ..models import ET, Quote, decimal, utcnow
 
@@ -86,7 +88,13 @@ def quote_time(value):
             return None, None
 
 
+class RejectionDispatchChanged(ValueError):
+    """The post-rejection order was stopped before handing it to the SDK."""
+
+
 class SuperPyBroker:
+    MAX_DEAL_IDENTITIES = 4096
+
     def __init__(self, sdk=None, audit=None):
         self.sdk = sdk
         self.audit = audit
@@ -102,14 +110,67 @@ class SuperPyBroker:
         self.quote_generation = None
         self.submitted = {}
         self.order_events = deque(maxlen=200)
+        self.order_updates = Counter()
+        self.deal_identities = set()
+        self.deal_history_complete = True
         self.order_generation = 0
+        self.snapshot_transport = SnapshotTransport()
+        self.sdk_operation = lambda operation: None
+        self.authorize_dispatch = lambda action: None
+        self.dispatch_guard = self._standalone_dispatch_guard
+
+    @contextmanager
+    def _standalone_dispatch_guard(self, action):
+        self.authorize_dispatch(action)
+        yield
 
     def reset_order_session(self):
         with self.connection_lock:
             self.order_generation += 1
             self.submitted.clear()
             self.order_events.clear()
+            self.order_updates.clear()
+            self.deal_identities.clear()
+            self.deal_history_complete = True
             self.dirty.clear()
+
+    def order_observation(self, symbol):
+        with self.connection_lock:
+            return (
+                self.order_generation,
+                self.order_updates[""],
+                self.order_updates[symbol],
+                self.order_updates[None],
+            )
+
+    def rejection_has_conflicting_reports(self, order, report_order_id=None, *, reports=None, require_rejected=False):
+        original = order["broker_org"]
+        broker_id = order["broker_id"] or report_order_id
+        if reports is None:
+            reports = self.reports()
+        matches = [r for r in reports if r["broker_org"] == original or (broker_id and r["broker_id"] == broker_id)]
+        if require_rejected:
+            if len(matches) != 1:
+                return True
+            known = matches[0]
+            if (
+                known["polled_status"] != "rejected" or known["status"] != "rejected"
+                or known["broker_org"] != original
+                or (broker_id and known["broker_id"] != broker_id)
+                or any(known[key] != order[key] for key in ("symbol", "side", "quantity"))
+                or decimal(known["price"]) != decimal(order["price"])
+            ):
+                return True
+        if any(
+            r["filled"] or r["tracking_conflict"] or r["status"] in {"working", "partially_filled", "filled", "canceled", "expired"}
+            for r in matches
+        ):
+            return True
+        with self.connection_lock:
+            return not self.deal_history_complete or any(
+                org == original or (broker_id and order_id == broker_id)
+                for org, order_id in self.deal_identities
+            )
 
     def awaiting_identity(self, client_ref):
         pending = self.submitted.get(client_ref)
@@ -128,10 +189,32 @@ class SuperPyBroker:
         finally:
             stream.finish()
 
-    def invoke(self, operation, fn, *args, **kwargs):
-        with self.audit.call("SDK." + operation) if self.audit else nullcontext():
-            with self.capture():
-                return fn(*args, **kwargs)
+    def invoke(self, operation, fn, *args, recovery_fence=None, expires_at=None, **kwargs):
+        self.sdk_operation(operation)
+        try:
+            with self.audit.call("SDK." + operation) if self.audit else nullcontext():
+                with self.capture():
+                    if operation == "SubOrder.create_order":
+                        if recovery_fence is None:
+                            self.authorize_dispatch("create")
+                        else:
+                            with self.connection_lock, self.dispatch_guard("create"):
+                                if (
+                                    recovery_fence.get("committed")
+                                    or self.disconnected.is_set()
+                                    or self.order_observation(kwargs["symbol"]) != recovery_fence["order_observation"]
+                                ):
+                                    raise RejectionDispatchChanged("委託遭拒後的回報或券商會話已變更，請重新對帳")
+                                if expires_at is None or utcnow() > expires_at:
+                                    raise RejectionDispatchChanged("委託遭拒後的送單行情已過期，請重新對帳")
+                                # Commit local SDK admission in the same order as callbacks and shutdown.
+                                # Release the lock before the SDK, which may call back synchronously.
+                                recovery_fence["committed"] = True
+                    elif operation == "SubOrder.cancel_order":
+                        self.authorize_dispatch("cancel")
+                    return fn(*args, **kwargs)
+        finally:
+            self.sdk_operation(None)
 
     def accounts_from(self, api):
         accounts = self.invoke("show_account", api.show_account)
@@ -229,6 +312,16 @@ class SuperPyBroker:
                 safe["msg"] = self.audit.redactor.text(safe["msg"])
             safe["received_at"] = utcnow().isoformat()
             self.order_events.append(safe)
+            self.order_updates[safe["symbol"]] += 1
+            if safe["task"] == "Deal":
+                # A Deal can identify the original order even with inconsistent symbol metadata.
+                self.order_updates[None] += 1
+                identity = safe["org_seqnum"], safe["order_id"]
+                if identity not in self.deal_identities:
+                    if not any(identity) or len(self.deal_identities) >= self.MAX_DEAL_IDENTITIES:
+                        self.deal_history_complete = False
+                    else:
+                        self.deal_identities.add(identity)
             self.dirty.set()
         if self.audit:
             self.audit.emit(
@@ -304,9 +397,17 @@ class SuperPyBroker:
         if not self.api or not self.selected or self.disconnected.is_set():
             raise ValueError("交易會話未就緒或已斷線")
 
+    def snapshots(self, symbol):
+        method = self.api.USData.get_snapshots
+        if getattr(self.sdk, "__name__", None) == "kgisuperpy":
+            if version("kgisuperpy") != "2.1.2":
+                raise ValueError("目前 SDK 版本的行情快照傳輸尚未驗證")
+            method = self.snapshot_transport.bind_sdk_method(method)
+        return self.invoke("USData.get_snapshots", method, symbol)
+
     def quote(self, symbol, generation):
         self.require_selected()
-        data = self.invoke("USData.get_snapshots", self.api.USData.get_snapshots, symbol)
+        data = self.snapshots(symbol)
         item = data.get(symbol) if isinstance(data, dict) else None
         if item is None:
             raise ValueError("查無該商品行情；請核對下單與行情代號")
@@ -341,8 +442,13 @@ class SuperPyBroker:
             source="SuperPy USData",
         )
 
-    def create(self, order, currency):
-        self.require_selected()
+    def create(self, order, currency, *, recovery_fence=None, expires_at=None):
+        try:
+            self.require_selected()
+        except ValueError as exc:
+            if recovery_fence is not None:
+                raise RejectionDispatchChanged("委託遭拒後的券商會話已變更，請重新對帳") from exc
+            raise
         if self.audit:
             self.audit.emit(
                 "order_request_parameters",
@@ -356,6 +462,8 @@ class SuperPyBroker:
         response = self.invoke(
             "SubOrder.create_order",
             self.api.SubOrder.create_order,
+            recovery_fence=recovery_fence,
+            expires_at=expires_at,
             action=self.sdk.Action.Buy if order["side"] == "buy" else self.sdk.Action.Sell,
             symbol=order["symbol"],
             qty=order["quantity"],
@@ -388,6 +496,7 @@ class SuperPyBroker:
         if not isinstance(trades, dict):
             raise ValueError("委託查詢結構不符；不當成空清單")
         trades = dict(trades)
+        polled_orders = set(trades)
         for tracked in self.submitted.values():
             trade = tracked["trade"]
             org = str(field(field(trade, "order"), "org_seqnum", "") or "")
@@ -415,6 +524,8 @@ class SuperPyBroker:
         for org, trade in trades.items():
             order, state = field(trade, "order"), field(trade, "order_status")
             raw = enum_name(field(state, "status"))
+            # Remember what this SDK query returned before applying tracking fallbacks.
+            polled_status = status_map.get(raw, "unknown") if org in polled_orders else None
             actual_org = str(field(order, "org_seqnum") or org)
             refs = [
                 ref
@@ -487,6 +598,7 @@ class SuperPyBroker:
                     "quantity": shares(field(order, "quantity", 0)),
                     "price": str(field(order, "price", 0)),
                     "status": status_map.get(raw, "unknown"),
+                    "polled_status": polled_status,
                     "raw_status": raw,
                     "filled": qty,
                     "filled_value": str(value),

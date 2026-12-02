@@ -1,13 +1,15 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const modeNames={demo:"離線展示",paper:"行情模擬",live:"正式交易"};
-const stateNames={active:"監控中",paused:"已暫停",archived:"已封存",prepared:"準備送單",awaiting_report:"等待回報",working:"委託中",partially_filled:"部分成交",filled:"全部成交",canceled:"已撤銷",rejected:"被拒",expired:"已失效",unknown:"結果未明"};
+const stateNames={active:"監控中",paused:"已暫停",archived:"已封存",prepared:"準備送單",awaiting_report:"等待回報",working:"委託中",partially_filled:"部分成交",filled:"全部成交",canceled:"已撤銷",not_sent:"本機未送出",rejected:"被拒",expired:"已失效",unknown:"結果未明"};
 let diagnostics=null,diagnosticBusy=false,loginPending=false,selectionPending=false,shutdownPending=false;
 let token="",state=null,selected=null,tab="plan",editing=null,closed=false,pollBusy=false;
 let backendError="";
 const reportSelection=new Map();
 const activityControls=new WeakMap();
-const terminal=new Set(["filled","canceled","rejected","expired"]);
+const terminal=new Set(["filled","canceled","rejected","expired","not_sent"]);
+let shutdownId=null,shutdownCancel=false,shutdownAccepted=false,shutdownForcePending=false;
+let shutdownInstance=null,shutdownForceSupported=false,shutdownDraftNote="";
 function el(tag,text,className){const n=document.createElement(tag);if(text!==undefined)n.textContent=String(text);if(className)n.className=className;return n;}
 function button(text,fn,cls="secondary"){const n=el("button",text,cls);n.type="button";n.addEventListener("click",fn);return n;}
 function number(value,digits=2){return value===null||value===undefined?"未知":Number(value).toLocaleString("zh-TW",{maximumFractionDigits:digits});}
@@ -25,7 +27,7 @@ function renderNotice(){
 }
 async function request(url,options={}){let response;try{response=await fetch(url,{...options,headers:{"Content-Type":"application/json","X-Grid-Token":token,...options.headers}});}catch{throw Error("引擎暫時無回應；請查核狀態，不要重送交易");}if(!response.ok){const data=await response.json().catch(()=>({}));throw Error(typeof data.detail==="string"?data.detail:"輸入或操作不符合條件");}return response.json();}
 function beginActivity(action,payload){
- const actions={inventory_handoff:[payload.confirm?"正在重驗並交接部位，完成後保持暫停":"正在查核交接的庫存、委託與成本","inventory-handoff-dialog"],inventory_handoff_status:["正在查詢本次交接結果","inventory-handoff-dialog"],strategy_export:["正在整理策略參數檔","strategy-transfer-dialog"],strategy_import:[payload.apply?"正在建立所選策略（保持暫停）":"正在檢查策略檔案","strategy-transfer-dialog"],lookup:[`正在查核 ${payload.symbol} 商品、取得行情與確認訂閱`,"editor-market","#market-refresh"],preview:["正在計算網格預覽","strategy-form","#preview"],create:["正在儲存策略","strategy-form"],edit:["正在儲存策略變更","strategy-form"],login:["正在登入券商，等待驗證結果","login-dialog"],select_account:["正在初始化所選帳戶","login-dialog"],reconnect:["正在安排重新連線","login-dialog"],live_control:["正在更新本次實單設定","live-dialog","#live-form button[type=submit],#live-disable"],reconcile:["正在核對委託、成交與庫存"],recovery_takeover:["正在準備委託與部位查核，完成後接續下一步",$("recovery-dialog").open?"recovery-dialog":undefined,"#monitor-all-start,#recovery-refresh,#recovery-timezone,#recovery-ack,#recovery-confirm"],recovery_preview:["正在向券商讀取委託、成交與庫存","recovery-dialog","#monitor-all-start,#recovery-refresh,#recovery-timezone,#recovery-ack"],recovery_confirm:["正在重新核對庫存並套用確認結果","recovery-dialog","#recovery-refresh,#recovery-timezone,#recovery-ack,[data-recovery-order]"],order_diagnostics:["正在查詢券商委託報表","order-diagnostics-dialog"],order_evidence:["正在讀取送單依據","order-diagnostics-dialog"],start:["正在確認策略並啟動監控","action-dialog"],retry_order:["正在查核並提交新的委託","action-dialog"],backup:["正在建立與驗證帳本備份"]};
+ const actions={inventory_handoff:[payload.confirm?"正在重驗並交接部位，完成後保持暫停":"正在查核交接的庫存、委託與成本","inventory-handoff-dialog"],inventory_handoff_status:["正在查詢本次交接結果","inventory-handoff-dialog"],strategy_export:["正在整理策略參數檔","strategy-transfer-dialog"],strategy_import:[payload.apply?"正在建立所選策略（保持暫停）":"正在檢查策略檔案","strategy-transfer-dialog"],lookup:[`正在查核 ${payload.symbol} 商品、取得行情與確認訂閱`,"editor-market","#market-refresh"],preview:["正在計算網格預覽","strategy-form","#preview"],create:["正在儲存策略","strategy-form"],edit:["正在儲存策略變更","strategy-form"],login:["正在登入券商，等待驗證結果","login-dialog"],select_account:["正在初始化所選帳戶","login-dialog"],reconnect:["正在安排重新連線","login-dialog"],live_control:["正在更新本次實單設定","live-dialog","#live-form button[type=submit],#live-disable"],reconcile:["正在核對委託、成交與庫存"],recovery_takeover:["正在準備委託與部位查核，完成後接續下一步",$("recovery-dialog").open?"recovery-dialog":undefined,"#monitor-all-start,#recovery-refresh,#recovery-timezone,#recovery-confirm"],recovery_preview:["正在向券商讀取委託、成交與庫存","recovery-dialog","#monitor-all-start,#recovery-refresh,#recovery-timezone"],recovery_confirm:["正在重新核對庫存並套用確認結果","recovery-dialog","#recovery-refresh,#recovery-timezone,[data-recovery-order]"],order_diagnostics:["正在查詢券商委託報表","order-diagnostics-dialog"],order_evidence:["正在讀取送單依據","order-diagnostics-dialog"],start:["正在確認策略並啟動監控","action-dialog"],retry_order:["正在查核並提交新的委託","action-dialog"],backup:["正在建立與驗證帳本備份"]};
  const info=actions[action];if(!info)return ()=>{};
  const [message,targetId,selectors]=info,target=targetId?$(targetId):document.body;
  let slot=target.querySelector(":scope > .operation-status");
@@ -69,7 +71,8 @@ function actionDialog(title,content,actions,afterSuccess=null){
  if(!dialog.open)dialog.showModal();
 }
 $("action-dialog").addEventListener("cancel",event=>{if($("action-dialog").dataset.busy==="true"){event.preventDefault();event.stopImmediatePropagation();}});
-function startStrategy(s){beginStartFlow(s);}
+function startNeedsRecovery(s,orders=state.orders){return !s.reconciled||orders.some(order=>order.strategy_id===s.id&&order.unknown);}
+function startStrategy(s){return beginStartFlow(s);}
 
 function stopStrategy(s){return safe(async()=>{await takeOverRecovery(s);showStopStrategy(s);});}
 function showStopStrategy(s){const pending=state.orders.filter(o=>o.strategy_id===s.id&&(!terminal.has(o.status)||o.unknown));actionDialog("停止策略：選擇未成交單處理",`${s.params.name} 有 ${pending.length} 筆在途／未知委託。兩種選項都會停止新單、保留已成交部位，不會平倉。`,[{text:"停止並保留未成交單",fn:()=>command("stop",{strategy_id:s.id,cancel:false})},{text:"停止並撤銷本策略委託",cls:"danger",fn:()=>command("stop",{strategy_id:s.id,cancel:true})}]);}
@@ -105,7 +108,7 @@ function renderStrategies(){
      actions.append(button("異常說明",()=>showHelp("system")));
      if(["retry_wait","checking","connection_wait"].includes(system.state))actions.append(button("停止自動恢復",()=>safe(()=>command("recovery_takeover",{strategy_ids:[s.id]}))));
     }
-    actions.append(button("對帳",()=>safe(()=>reconcile(s))),button("編輯",()=>openStrategy(s)));
+    actions.append(button(s.mode==="live"?"只對帳":"對帳",()=>safe(()=>reconcile(s))),button("編輯",()=>openStrategy(s)));
     if((p?.quantity??0)>0)actions.append(button("交接部位",()=>openInventoryHandoff(s)));
     actions.append(button("封存",()=>s.mode!=="live"&&(p?.quantity??0)>0?openSimulationExit(s):actionDialog("封存策略","僅無部位、無在途委託且已停止的策略可封存。正式持股可先交接給其他策略；歷史仍保留。",[{text:"確認封存",fn:()=>command("archive",{strategy_id:s.id})}])));
    }
@@ -115,7 +118,7 @@ function renderStrategies(){
     const latest=state.orders.filter(o=>o.strategy_id===s.id).at(-1);
     if(canRetry(s,latest))actions.append(button("重新送單",()=>beginRetryFlow(s,latest),"danger"));
    }
-   const cells=[badge(system?"系統異常":stateNames[s.status],system?"bad":s.status==="active"?"":"neutral"),s.status==="archived"?"—":button(s.status==="active"?"停止":"啟動",()=>s.status==="active"?stopStrategy(s):startStrategy(s),s.status==="active"?"secondary":"primary"),name,marketCell(s),number(s.params.start_price),`${p?.quantity??0} 股`,s.params.end_date,actions];
+   const cells=[badge(system?"系統異常":stateNames[s.status],system?"bad":s.status==="active"?"":"neutral"),s.status==="archived"?"—":button(s.status==="active"?"停止":s.mode==="live"&&startNeedsRecovery(s,ownOrders)?"查核並啟動":"啟動",()=>s.status==="active"?stopStrategy(s):startStrategy(s),s.status==="active"?"secondary":"primary"),name,marketCell(s),number(s.params.start_price),`${p?.quantity??0} 股`,s.params.end_date,actions];
    for(const value of cells){const cell=el("td");if(value instanceof Node)cell.append(value);else cell.textContent=value;row.append(cell);}
    if(previous){if(cursor===previous)cursor=row;previous.replaceWith(row);}
   }
@@ -216,13 +219,13 @@ const HELP={
  overview:["工作台怎麼用",["頂端「引擎已準備」表示工作台引擎可以回應；券商登入與帳戶連線另看右側標示。「引擎需檢查」請看錯誤提示；「引擎無回應」時目前操作結果仍須核對。","按「新增網格」自行選擇模式，可用逐步精靈完成參數與預覽，再另行啟動。所有策略都需要另按啟動，儲存不會執行交易。","桌面左側是策略與設定，右側用分頁查看規劃、委託、成交、成本與事件。窄畫面用「策略與設定／規劃與紀錄」切換。主畫面固定，長資料在區塊內捲動。","「更多功能 → 離線行情」開啟測試小視窗；上方「功能說明」可閱讀完整手冊，各區「？」可連到對應主題。關閉後回到原工作台。","關閉瀏覽器不會停止後端。離開前請停止策略，或用「結束程式」選擇未成交單的處理方式。"]],
  strategies:["策略監控與停止",["「條件監控」列出下一次買賣價位與股數，尚未觸發時持續監看，不代表已送出委託。從全部啟動進入登入後，選帳完成會接續顯示準備與查核進度，等待時不必重複啟動；關閉後不會在稍後自動接續或確認啟動。","點選策略列可查看該策略的設定與紀錄；切換分頁或查看說明不會啟停策略。","啟動後等待新行情。停止只禁止新單；每次停止時可選保留委託或撤銷本策略的未成交單，不會賣掉已成交持股。","部分成交後撤單會保留實際部位並暫停。先核對剩餘持股，再重新啟動；不自動補足原委託。","正式策略封存前需無部位、無在途單並停止；可先交接剩餘部位。模擬持股可確認結束模擬並封存；已封存策略由清單狀態篩選找回；停止、編輯或對帳前需先還原為暫停，舊視窗的操作不會改變封存狀態。"]],
  settings:["策略設定內容",["這裡是所選策略的唯讀摘要。修改請按策略列的「編輯」；需先停止策略並處理在途委託。","網格基準在委託全部成交後推進；起始價是建立策略的參數，兩者可能不同。","最新行情是上次取得的資料，來源時間列在下方；顯示數字不代表資料仍即時有效。"]],
- details:["規劃、委託與成交",["規劃：顯示從目前基準推算的價格與股數，不代表已送出這些委託。每策略同時最多一筆未結束網格單。","委託：查看原單號、狀態及累計成交。方法返回或券商受理不等於成交，結果未明時請對帳，不要重送。","成交：只列已確認成交。成本損益與事件各有自己的分頁；切換分頁不影響監控。"]],
+ details:["規劃、委託與成交",["規劃：顯示從目前基準推算的價格與股數，不代表已送出這些委託。每策略同時最多一筆未結束網格單。","委託：查看原單號、狀態及累計成交。「本機未送出」表示該筆未交給券商。方法返回或券商受理不等於成交，結果未明時請對帳，不要重送。","成交：只列已確認成交。成本損益與事件各有自己的分頁；切換分頁不影響監控。"]],
  modes:["三種模式的差別",["離線展示：完全本機，使用「離線行情」演練，可在任何時間測試；精靈不要求登入或行情。","行情模擬：需要正式唯讀登入取得行情，但委託在本機撮合；只在正常盤執行。可先在未登入時設定與預覽，儲存時再登入選帳。這不是券商提供的美股模擬環境。","正式交易：登入選帳後，核對帳戶並明確啟用實單，再對帳與啟動正式策略。額外預算及筆數在進階選填。斷線暫停新單，同帳戶重連查核一致後恢復原監控；登出或程式重啟仍須重新啟用。"]],
  gap:["網格間距與觸發",["固定金額：例如起始100、間距2，下一買點98、下一賣點102。全部成交後才推進基準。","百分比：以起始價換算一次固定價差，不是每次複利重算。例如起始200、間距1%即固定2美元。","只有真實成交數量會改變本地持股。規劃表只是預估，部分成交時仍先追蹤同一筆委託。"]],
  inventory:["期初部位與庫存界線",["只支援現股多頭與整數股。最少保留與最多股數放在進階選用；有設定時，期初股數必須在界線內。","期初股數需自行核對來源，不能把舊設定或別的策略持股直接當作本策略庫存。","成本請填這批期初股票的美元總成本，不是每股均價。未知留空，系統不當成0；之後可在成本頁追加核對。部位交接查核會接手來源及接管策略的背景恢復，完成後仍需另行核對與啟動。"]],
  limits:["選用金額上限與停止日期",["單筆金額上限與每日買入上限位於進階設定，留空不啟用；既有設定繼續生效。上限以USD計算，不含後續補登的費用；股數另受此策略最多持股數約束。","每日買入按美東成交日計算。停止日期沿用台灣時間，含當日；到期只停新單，未成交委託仍可能存在。","選用的帳戶預算只涵蓋本程式管理的委託，不能當成券商帳戶可用資金。"]],
  pnl:["成本與損益怎麼看",["移動加權平均：買入成交及買入費用加入成本，賣出依當時均價扣除成本；賣出費用扣減已實現損益。","選日期只篩選該美東日的已實現損益與買賣金額；持股、總成本及均價始終是目前值。選好日期後按「查詢」。","費用可在委託頁追加核對；離線／行情模擬預設0。期初成本未知或費用不完整時，不要把暫估值當成最終淨損益。","目前以USD記帳，不含未實現損益、TWD換匯損益、股利或拆股。"]],
- reconcile:["對帳與重新啟動",["重啟後策略保持暫停。按「對帳」核對本地成交與來源帳本，確認一致後再另按「啟動」。","對帳有版本檢查：若持股或委託改變，舊的確認不能直接套用。","有未知委託或來源資料不足時保留暫停；不要以重新送單試探結果。封存策略請先還原，封存前已開啟的確認不能直接套用。模擬帳本一致不等於正式券商對帳通過。"]],
+ reconcile:["對帳與重新啟動",["正式策略首次可按「查核並啟動」。只想核對帳本時按「只對帳」，完成後可從「啟動這組策略」接續。","同標的持股摘要會列出券商持股、未封存策略的已分配合計與個別部位。建議配對請逐筆選擇，確認時會重查帳本與券商資料。","原因空白的正式拒單會按原始序號補查券商當日委託。已保存的查核可在「查單」查看本機快照。目前只有 4001「交易時間已結束」且確認正常盤已重新開放、零成交與庫存一致時，才恢復原監控。仍休市時於下一次正常開盤再查核一次。原單須屬於本輪監控，恢復後首筆送單須等待具有可確認來源時間的新行情。若券商會話中斷或相關回報變更，請重新對帳。","有未知委託或來源資料不足時保留暫停；不要以重新送單試探結果。封存策略請先還原，封存前已開啟的確認不能直接套用。模擬帳本一致不等於正式券商對帳通過。"]],
  backup:["備份與還原",["備份帳本使用SQLite一致性備份，完成完整性檢查後保存在runtime的backups子目錄；目前全部保留，不自動輪替。","還原使用專案restore.py，只允許尚不存在的新目錄，避免覆蓋正在使用的帳本。詳細命令見README。","還原後仍須對帳；備份不能消除備份時間以後發生的交易。運作中不要自行刪除-wal／-shm檔案。"]],
  import:["策略匯入與匯出",["勾選單筆或多筆策略匯出JSON。只攜帶參數，不帶庫存、成本、帳戶、委託、成交或實單授權。","匯入先預覽並勾選，確認後建立為暫停策略；不覆寫現有策略。同一檔案重複匯入會略過已建立項目。","支援新版策略檔與舊版陣列。舊格式轉為離線展示；新檔保留模式，行情模擬與正式策略須登入選帳並查核商品。"]],
  quote:["離線行情演練",["僅影響離線展示策略，不登入或送出券商委託。商品需與策略一致，並先啟動策略。","單次最多成交股數留空代表全部；0只掛單；3可觀察部分成交。上限分別套用每筆匹配的委託，不是整個帳戶的成交量。","例如預設AAPL：送入98模擬買入，再送入100模擬賣出。關閉行情視窗不會停止策略。"]]
@@ -267,9 +270,21 @@ $("live-disable").addEventListener("click",()=>safe(async()=>{await command("liv
 $("logout").addEventListener("click",()=>{$("login-dialog").close();actionDialog("登出帳戶","會先停止相關策略的新單。保留未成交單時，登出後券商仍可能成交；選撤單則須確認結果後才能登出。",[{text:"保留委託並登出",fn:()=>command("logout",{cancel:false})},{text:"撤銷本機委託後登出",cls:"danger",fn:()=>command("logout",{cancel:true})}]);});
 function requestWorkbenchExit(){
  if(shutdownPending||$("action-dialog").dataset.busy==="true")return;
+ if(closed)return;
+ if(shutdownId||state?.shutdown_progress){
+  const progress=state?.shutdown_progress;
+  if(!shutdownId&&progress){shutdownId=progress.id;shutdownCancel=progress.cancel;shutdownAccepted=true;}
+  void shutdown(shutdownCancel);return;
+ }
  if(typeof closeShowcase==="function")closeShowcase();
  if(typeof manualPage!=="undefined"&&manualPage.open)manualPage.close();
- const finish=async cancel=>{if(typeof flushEditorDraft==="function")try{await flushEditorDraft();}catch{toast("草稿未能保存，請保留錯誤紀錄。");}await shutdown(cancel);};
+ const finish=async cancel=>{
+  if(typeof flushEditorDraft==="function"){
+   const saved=await Promise.race([flushEditorDraft().then(()=>true,()=>false),new Promise(resolve=>setTimeout(()=>resolve(false),500))]);
+   if(!saved)shutdownDraftNote="草稿保存尚未確認。";
+  }
+  void shutdown(cancel);
+ };
  actionDialog("要繼續使用，還是結束程式？","結束前會嘗試保存目前草稿、停止監控、登出券商並保存帳本；草稿保存失敗時，未保存的輸入可能遺失。持股不會平倉。未確認的委託仍須至券商查核。",[{text:"繼續使用",cls:"primary",fn:async()=>{}},{text:"保留委託並結束",fn:()=>finish(false)},{text:"嘗試撤單後結束",cls:"danger",fn:()=>finish(true)}]);
 }
 window.requestDesktopClose=requestWorkbenchExit;
@@ -280,7 +295,7 @@ window.completeDesktopShutdown=orders=>{
 };
 $("shutdown-open").addEventListener("click",requestWorkbenchExit);
 $("shutdown-back").addEventListener("click",()=>{$("shutdown-screen").hidden=true;closed=false;refresh();});
-window.addEventListener("DOMContentLoaded",()=>safe(async()=>{try{const session=await request("/api/session");token=session.token;await refresh();await pollDiagnostics();startWorkbenchPolling();}catch(e){backendError=e.message;renderEngineStatus();throw e;}}));
+window.addEventListener("DOMContentLoaded",()=>safe(async()=>{try{const session=await request("/api/session");token=session.token;shutdownInstance=session.instance;shutdownForceSupported=session.force_shutdown_supported===true;await refresh();await pollDiagnostics();startWorkbenchPolling();}catch(e){backendError=e.message;renderEngineStatus();throw e;}}));
 
 function renderAccounts(){
  const selector=$("account-selector"),accounts=state?.accounts||[],key=JSON.stringify(accounts);
@@ -316,12 +331,87 @@ async function pollDiagnostics(){
  if(diagnosticBusy||closed||shutdownPending)return;diagnosticBusy=true;
  try{diagnostics=await request("/api/diagnostics");const output=$("sdk-output"),content=diagnostics.lines.map(l=>`${new Date(l.time).toLocaleTimeString("zh-TW",{hour12:false})}  ${l.message}`).join("\n")||"等待登入輸出…";if(output.textContent!==content){const bottom=output.scrollTop+output.clientHeight>=output.scrollHeight-30;output.textContent=content;if(bottom)output.scrollTop=output.scrollHeight;}renderConnection();}catch{ $("broker-connection").textContent="券商狀態未知（引擎無回應）";$("broker-connection").className="pill bad"; }finally{diagnosticBusy=false;}
 }
+function renderShutdownProgress(progress){
+ if(!progress||shutdownForcePending)return;
+ const stages={accepted:"正在等待背景接手",stopping:"正在停止策略",cancelling:"正在處理已選擇的撤單",market_cleanup:"正在停止行情訂閱",logging_out:"等待券商登出確認",cleanup:"券商已登出，正在保存帳本並結束背景"};
+ const operations={"USData.get_snapshots":"行情快照","SubOrder.create_order":"送單","SubOrder.cancel_order":"撤單","SubOrder.get_trades":"委託查詢",logout:"券商登出"};
+ const operation=operations[progress.sdk_operation]||progress.sdk_operation;
+ const stage=progress.phase==="accepted"&&operation?"等待既有券商作業回覆（"+operation+"）":stages[progress.phase];
+ const seconds=Math.max(0,Math.floor((Date.now()-Date.parse(progress.since))/1000));
+ if(stage)$("shutdown-message").textContent=seconds>=15?stage+" · 已等候 "+seconds+" 秒":stage;
+ $("shutdown-detail").textContent="已停止受理新交易。"+(progress.cancel?"嘗試撤單":"保留委託")+" · 關閉編號 "+progress.id+"。"+shutdownDraftNote;
+ $("shutdown-force").hidden=!(shutdownForceSupported&&progress.force_available);
+}
+
+$("shutdown-force").addEventListener("click",()=>{
+ if(shutdownForcePending)return;
+ actionDialog("確認強制關閉","強制關閉會立即停止本機工作台。券商登出、在途委託及最新帳本寫入可能仍待查核。請先在券商端核對委託，重新開啟後完成對帳。",[
+  {text:"繼續等待",fn:async()=>{}},
+  {text:"確認強制關閉",cls:"danger",fn:async()=>{
+   shutdownForcePending=true;
+   try{
+    await request("/api/shutdown/force",{method:"POST",signal:AbortSignal.timeout(4000),body:JSON.stringify({confirm:true,instance:shutdownInstance})});
+    closed=true;
+    $("shutdown-force").hidden=true;
+    $("shutdown-back").hidden=true;
+    $("shutdown-title").textContent="已要求強制關閉";
+    $("shutdown-message").textContent="本機工作台即將停止";
+    $("shutdown-detail").textContent="券商登出、委託及帳本收尾仍需查核。";
+   }catch(error){shutdownForcePending=false;throw error;}
+  }}
+ ]);
+});
+
 async function shutdown(cancel){
- if(shutdownPending)return;shutdownPending=true;document.querySelectorAll("dialog[open]").forEach(d=>d.close());$("shutdown-screen").hidden=false;$("shutdown-back").hidden=true;document.querySelector(".shutdown-symbol").textContent="…";$("shutdown-title").textContent="正在結束程式";$("shutdown-message").textContent="停止策略並確認券商登出中…";
+ if(shutdownPending||shutdownForcePending)return;
+ shutdownPending=true;
+ document.querySelectorAll("dialog[open]").forEach(dialog=>dialog.close());
+ $("shutdown-screen").hidden=false;
+ $("shutdown-back").hidden=true;
+ $("shutdown-force").hidden=true;
+ document.querySelector(".shutdown-symbol").textContent="…";
+ $("shutdown-title").textContent="正在結束程式";
+ $("shutdown-message").textContent="正在確認關閉指令…";
+ $("shutdown-detail").textContent=shutdownDraftNote||"請保留此視窗直到收到結果。";
  showShutdownOrders([]);
- try{const result=await command("shutdown",{cancel});showShutdownOrders(result.unresolved_orders||[]);if(!result.shutdown||!result.logout_confirmed)throw Error("尚未取得登出與結束確認");closed=true;$("shutdown-message").textContent="已確認登出，等待後端結束…";
+ try{
+  if(!shutdownId){shutdownId=crypto.randomUUID();shutdownCancel=cancel;}
+  if(!shutdownAccepted){
+   const ack=await request("/api/commands/shutdown",{method:"POST",signal:AbortSignal.timeout(4000),body:JSON.stringify({request_id:shutdownId,payload:{cancel:shutdownCancel}})});
+   shutdownId=ack.command_id;
+   shutdownAccepted=true;
+   renderShutdownProgress(ack.shutdown_progress);
+  }
+  const deadline=Date.now()+90000;
+  let result;
+  while(Date.now()<deadline&&!shutdownForcePending){
+   const receipt=await request("/api/commands/"+shutdownId,{signal:AbortSignal.timeout(4000)});
+   renderShutdownProgress(receipt.shutdown_progress);
+   if(receipt.status==="error")throw Error(receipt.message);
+   if(receipt.status==="done"){result=receipt.result;break;}
+   await new Promise(resolve=>setTimeout(resolve,350));
+  }
+  if(shutdownForcePending)return;
+  if(!result)throw Error("關閉仍在處理，請查看同一筆操作的進度。");
+  showShutdownOrders(result.unresolved_orders||[]);
+  if(!result.shutdown||!result.logout_confirmed)throw Error("尚未取得登出與結束確認");
+  closed=true;
+  $("shutdown-force").hidden=true;
+  $("shutdown-message").textContent="已確認登出，等待後端結束…";
   if(window.__GRID_DESKTOP__){$("shutdown-detail").textContent="桌面視窗會在確認背景收尾後關閉；未確認委託會保留在結果畫面。";return;}
   for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,500));try{await fetch("/api/session",{signal:AbortSignal.timeout(1500)});}catch(e){if(e.name==="TimeoutError")continue;$("shutdown-message").textContent="網頁服務已停止，等待背景程序釋放環境鎖…";await new Promise(r=>setTimeout(r,3500));document.querySelector(".shutdown-symbol").textContent="✓";$("shutdown-title").textContent="程式已結束";$("shutdown-message").textContent="可以關閉視窗";$("shutdown-detail").textContent="券商已登出，帳本與稽核紀錄已保存。下方未確認委託請另至券商查核；仍有效的委託可能繼續成交。";return;}}
   throw Error("已確認登出，但尚未確認後端結束，請查看執行視窗。");
- }catch(e){document.querySelector(".shutdown-symbol").textContent="!";$("shutdown-title").textContent="尚未確認程式結束";$("shutdown-message").textContent=e.message;$("shutdown-detail").textContent="請返回工作台核對狀態，勿直接假定已登出或重送交易。";$("shutdown-back").hidden=false;closed=false;}finally{shutdownPending=false;}
+ }catch(e){
+  if(shutdownForcePending)return;
+  document.querySelector(".shutdown-symbol").textContent="!";
+  $("shutdown-title").textContent="尚未確認程式結束";
+  $("shutdown-message").textContent=e.message;
+  $("shutdown-detail").textContent=shutdownId?"可返回工作台，從「結束程式」查詢原關閉編號 "+shutdownId+"。"+shutdownDraftNote:shutdownDraftNote;
+  $("shutdown-back").hidden=false;
+  closed=false;
+  if(shutdownForceSupported)try{
+   const latest=await request("/api/state",{signal:AbortSignal.timeout(2000)});
+   $("shutdown-force").hidden=!latest.force_shutdown_available;
+  }catch{}
+ }finally{shutdownPending=false;}
 }
