@@ -44,10 +44,28 @@ class ShutdownBeforeDispatch(ValueError):
 
 
 class Core:
-    def __init__(self, path: Path, broker=None, calendar=None, audit=None):
+    def __init__(self, path: Path, broker=None, calendar=None, audit=None, *, startup_progress=None):
         self.audit = audit or Audit(path.parent / "logs")
-        self.audit.emit("startup_step", phase="database")
+
+        def step(phase, **details):
+            if startup_progress is not None and startup_progress(phase):
+                raise InterruptedError("工作台初始化已停止")
+            self.audit.emit("startup_step", phase=phase, **details)
+
+        def index_progress(instructions):
+            if not instructions:
+                step("snapshot_index")
+            elif startup_progress is not None:
+                return startup_progress("snapshot_index", sqlite_steps=instructions)
+            return False
+
+        step("database")
         self.store = Store(path)
+        try:
+            self.store.ensure_snapshot_index(index_progress)
+        except BaseException:
+            self.store.close()
+            raise
         self.editor_library = EditorLibrary(self.store)
         self.store.audit = self.audit
         self.store.recover()
@@ -63,7 +81,7 @@ class Core:
         self.inventory_offsets = {}
         self.session_order_limit = 0
         self.session_order_count = 0
-        self.audit.emit("startup_step", phase="market_calendar")
+        step("market_calendar")
         self.calendar = calendar or MarketCalendar()
         self.generation = 0
         self.owner = None
@@ -83,20 +101,13 @@ class Core:
         self.recovery = Recovery(self)
         self.inventory_handoff = InventoryHandoff(self)
         self.simulation_exit = SimulationExit(self)
-        self.audit.emit("startup_step", phase="restore_books")
-        # History is append-only. Restore just the last matching book per owner;
-        # unrelated snapshot kinds must not replace a saved matching book.
-        saved_books = self.store.rows(
-            "SELECT s.owner,s.data FROM (SELECT DISTINCT owner FROM broker_snapshots) AS owners "
-            "JOIN broker_snapshots AS s ON s.id=(SELECT id FROM broker_snapshots "
-            "WHERE owner=owners.owner AND json_type(data,'$.paper_book') IS NOT NULL "
-            "ORDER BY id DESC LIMIT 1) ORDER BY s.id"
-        )
+        step("restore_books")
+        saved_books = self.store.latest_paper_books()
         for row in saved_books:
             data = json.loads(row["data"])
             self.books[row["owner"]] = PaperBroker(data["paper_book"])
         self.books.setdefault("demo", PaperBroker())
-        self.audit.emit("startup_step", phase="books_restored", books_loaded=len(saved_books))
+        step("books_restored", books_loaded=len(saved_books))
 
     def paper(self, owner):
         return self.books.setdefault(owner, PaperBroker())
@@ -1648,7 +1659,9 @@ for _name in [n for n in vars(Core) if n.startswith("cmd_")] + ["on_quote", "syn
 class Service:
     """One actor owns SDK and SQLite. HTTP only reads immutable snapshots."""
 
-    DEFAULT_STARTUP_TIMEOUT = 90
+    # Only a phase transition or measured SQLite progress can extend a slow startup.
+    STARTUP_STEP_TIMEOUT = 90
+    DEFAULT_STARTUP_TIMEOUT = 300
 
     def __init__(self, path, core_factory=Core, startup_timeout=DEFAULT_STARTUP_TIMEOUT):
         self.path = Path(path)
@@ -1679,17 +1692,39 @@ class Service:
         self.error = None
         self.startup_timeout = startup_timeout
         self.startup_failure = None
+        self._startup_progress = None
         self.thread = threading.Thread(target=self.run, name="grid-actor", daemon=True)
 
+    def _mark_startup_phase(self, phase, *, sqlite_steps=0):
+        with self.lock:
+            previous, _, steps = self._startup_progress or (None, None, 0)
+            if previous != phase or (phase == "snapshot_index" and sqlite_steps > steps):
+                self._startup_progress = (phase, time.monotonic(), sqlite_steps)
+        return self.stop_event.is_set()
+
     def start(self):
-        self.audit.emit("actor_initializing", timeout_seconds=self.startup_timeout)
+        wait_for = min(self.STARTUP_STEP_TIMEOUT, self.startup_timeout)
+        self.audit.emit("actor_initializing", timeout_seconds=self.startup_timeout, step_timeout_seconds=wait_for)
+        started = time.monotonic()
+        deadline = started + self.startup_timeout
         self.thread.start()
-        if not self.ready.wait(self.startup_timeout):
+        while not self.ready.wait(wait_for):
+            with self.lock:
+                phase, since, _ = self._startup_progress or (None, started, 0)
+            step_deadline = since + self.STARTUP_STEP_TIMEOUT
+            wait_for = min(step_deadline, deadline) - time.monotonic()
+            if wait_for > 0:
+                continue
+            if self.ready.is_set():
+                break
+            self.stop_event.set()
             self.startup_failure = {
                 "stage": "actor_initialization",
                 "reason": "timeout",
-                "timeout_seconds": self.startup_timeout,
+                "timeout_seconds": self.startup_timeout if deadline <= step_deadline else self.STARTUP_STEP_TIMEOUT,
             }
+            if phase is not None:
+                self.startup_failure.update(phase=phase, limit="total" if deadline <= step_deadline else "phase")
             self.audit.emit("startup_failed", **self.startup_failure)
             raise TimeoutError("工作台初始化逾時，請查看初始化階段紀錄")
         if self.error:
@@ -1859,10 +1894,12 @@ class Service:
         initialized_at = time.monotonic()
         try:
             core = (
-                Core(self.path, audit=self.audit)
+                Core(self.path, audit=self.audit, startup_progress=self._mark_startup_phase)
                 if self.core_factory is Core
                 else self.core_factory(self.path)
             )
+            if self.stop_event.is_set():
+                return
             core.audit = self.audit
             core.broker.audit = self.audit
             core.store.audit = self.audit

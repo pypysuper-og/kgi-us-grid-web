@@ -40,8 +40,10 @@ FILES = (
     "desktop/build.rs",
     "desktop/tauri.conf.json",
     "desktop/src/main.rs",
+    "desktop/src/startup.rs",
     "desktop/assets/index.html",
     "desktop/capabilities/workbench.json",
+    "desktop/capabilities/startup.json",
 )
 
 

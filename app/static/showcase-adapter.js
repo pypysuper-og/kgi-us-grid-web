@@ -39,7 +39,7 @@
   const path=new URL(String(url),location.href).pathname;
   try{
    let data;
-   if(path==="/api/session")data={token:"showcase-only",instance:"showcase",version:"0.1.19"};
+   if(path==="/api/session")data={token:"showcase-only",instance:"showcase",version:"0.1.20"};
    else if(path==="/api/state")data=snapshot();
    else if(path==="/api/diagnostics")data=diagnostics();
    else if(path.startsWith("/api/commands/")&&options.method==="POST"){

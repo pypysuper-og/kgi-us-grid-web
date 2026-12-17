@@ -9,13 +9,13 @@
     {
       "file": "bootstrap.ps1",
       "kind": "SCRIPT_HOST",
-      "sha256": "ea9fc4c6975547ede43220ac0c19921d0c22716a49182052d55ae031fd1b0045",
+      "sha256": "f36485c3706cb74c978222c2e77d5c1614545e84068503a65a86850c66a6c7e6",
       "signature_status": "NOT_INSPECTED_IN_MANIFEST"
     },
     {
       "file": "install.ps1",
       "kind": "SCRIPT_HOST",
-      "sha256": "51521cd935937f7aa3c1e198874d9208bb9d684ecb06505b0d929b87d3084dfc",
+      "sha256": "0b4f6ecc84f232ceacc211cff3952052ed7149a9cb713995009422e038a94560",
       "signature_status": "NOT_INSPECTED_IN_MANIFEST"
     },
     {
@@ -27,7 +27,7 @@
     {
       "file": "start.ps1",
       "kind": "SCRIPT_HOST",
-      "sha256": "909df94453ab39fa1789c6192bfa90f8dd42d31b4319e55586e8eb3d588bfdcd",
+      "sha256": "405286098396d66575f4cbb1d6bc4c0414725f61b7cddb51ee89665daf4d2812",
       "signature_status": "NOT_INSPECTED_IN_MANIFEST"
     },
     {
@@ -89,7 +89,7 @@
     "jedi": "0.20.0",
     "jinja2": "3.1.6",
     "kaleido": "0.1.0",
-    "kgi-us-grid-web": "0.1.19",
+    "kgi-us-grid-web": "0.1.20",
     "kgisuperpy": "2.1.2",
     "kiwisolver": "1.5.1",
     "korean-lunar-calendar": "0.4.0",
@@ -155,5 +155,5 @@
   "sac_compatibility": "NOT_TESTED",
   "schema_version": 1,
   "scope": "SOURCE_PACKAGE",
-  "version": "0.1.19"
+  "version": "0.1.20"
 }

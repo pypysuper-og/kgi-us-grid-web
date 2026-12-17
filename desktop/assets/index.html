@@ -1,1 +1,120 @@
-<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><title>美股網格工作台</title><body>請使用 start.vbs 啟動工作台。</body></html>
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>美股網格工作台 · 啟動進度</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#eff3ff;--muted:#a6b4cd;--line:#324058;--accent:#b6c1ff;--lit:#b5eeea;--bg:#101726}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI","Microsoft JhengHei",sans-serif}
+.shell{min-height:100vh;display:flex;flex-direction:column;max-width:1200px;margin:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:18px clamp(22px,5vw,46px)}
+header{border-bottom:1px solid var(--line);background:#111928;cursor:grab;user-select:none}header:active{cursor:grabbing}header *{pointer-events:none}
+.brand{display:flex;align-items:center;gap:13px;font-weight:650;letter-spacing:.08em}
+.brand small{display:block;color:#aebad4;font:10px/1.6 Consolas,monospace;letter-spacing:.19em}
+.mark{width:37px;height:37px;border:1px solid #6b799d;border-radius:9px;display:grid;grid-template-columns:repeat(3,4px);gap:3px;justify-content:center;align-content:center;background:#222e46;transform:rotate(-2deg)}
+.mark i{display:block;background:#c9d4ff;height:15px;transform:skewY(-28deg)}.mark i:nth-child(2){height:21px;margin-top:-4px}.mark i:last-child{background:#a8ddd8;margin-top:-7px}
+.clock{display:grid;grid-template-columns:auto auto;align-items:baseline;gap:10px}.clock span{color:var(--muted);font-size:12px}.clock time{font:20px/1 Consolas,monospace;font-variant-numeric:tabular-nums;color:#dee6fc}
+main{flex:1;display:flex;flex-direction:column}.hero{isolation:isolate;position:relative;flex:1;display:flex;align-items:center;min-height:212px;overflow:hidden;background:radial-gradient(ellipse at 83% 62%,#223354 0,transparent 50%),linear-gradient(116deg,#171f31,#172237 72%,#1a263c)}
+.hero::after{content:"";position:absolute;z-index:-2;inset:0 0 0 44%;background:linear-gradient(90deg,transparent 96%,#c4d1ff0c 96%),linear-gradient(0deg,transparent 96%,#c4d1ff0c 96%);background-size:24px 24px;mask-image:linear-gradient(90deg,transparent,#000 38%)}
+.copy{width:65%;padding:24px 0 26px clamp(22px,5vw,46px);z-index:1}
+.stage{display:flex;align-items:center;gap:9px;color:var(--lit);font-size:13px;font-weight:650;letter-spacing:.12em}
+.signal{width:7px;height:7px;display:inline-block;background:var(--lit);box-shadow:0 0 8px #acd7e73d;border-radius:50%}
+h1{margin:9px 0 10px;font-size:clamp(26px,4.5vw,42px);line-height:1.22;font-weight:620;letter-spacing:.03em}
+#message{margin:0;color:#c6d0e5;font-size:14px;line-height:1.75;word-break:break-word;overflow-wrap:anywhere;max-width:43ch}
+.art{position:absolute;z-index:-1;width:32%;height:100%;right:2%;top:0;display:grid;place-items:center;pointer-events:none;--plate:#aeb9fc}
+.plates{position:relative;width:126px;height:126px;transform:translateY(6px) scale(1.03)}
+.plate{position:absolute;inset:0;border:1.5px solid var(--plate);border-radius:11px;transform:translateY(var(--y)) rotate(-31deg) skew(25deg,4deg) scale(.94,.65);background-color:#263557;background-image:linear-gradient(90deg,#b6beff3b 1px,transparent 1px),linear-gradient(#b6beff3b 1px,transparent 1px);background-size:25% 25%;box-shadow:-3px 4px 0 #354568}
+.plate:nth-child(1){--y:25px;opacity:.42}.plate:nth-child(2){--y:4px;opacity:.73}.plate:nth-child(3){--y:-17px;background-color:#6375a1;box-shadow:-3px 4px 0 #52628b,0 0 25px #a5b7ff1a;background-image:linear-gradient(90deg,#e2e7ff52 1px,transparent 1px),linear-gradient(#e2e7ff52 1px,transparent 1px),linear-gradient(125deg,#8996c9,#52668e 68%,#455778);background-size:25% 25%,25% 25%,100% 100%}
+.plate:last-child::after{content:"";display:block;position:absolute;width:23%;height:23%;left:50%;top:25%;background:var(--lit);box-shadow:0 0 10px #b5eeea5c;transition:transform 240ms ease}
+body[data-phase="environment"] .plate:last-child::after{transform:translate(-105%,110%)}body[data-phase="engine"] .plate:last-child::after{transform:translate(0,110%)}body[data-phase="desktop"] .plate:last-child::after{transform:translate(106%,0)}
+.track{padding:21px clamp(22px,5vw,46px) 24px;border-top:1px solid var(--line)}
+h2{font-size:12px;letter-spacing:.12em;color:var(--muted);font-weight:550;margin:0 0 12px}
+ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+li{display:flex;align-items:center;gap:8px;position:relative;padding-top:10px;border-top:3px solid #334059;font-size:14px;color:var(--muted);white-space:nowrap}
+li b{font:11px/1 Consolas,monospace;color:#a5b2cc}
+li[data-state="active"]{border-color:var(--accent);color:#f3f3ff;font-weight:650}li[data-state="active"] b{color:var(--accent)}
+li[data-state="complete"]{border-color:#72a6aa;color:#c7dce0}li[data-state="complete"] b{color:#9ad6cc}
+footer{position:relative;border-top:1px solid var(--line);background:#0c1422;padding-block:12px}
+button{font:inherit;cursor:pointer;min-height:40px;border-radius:7px;transition:background-color .15s,color .15s}
+button:focus-visible{outline:2px solid #d8dcff;outline-offset:3px}
+#more{color:#b5c2d8;background:none;border:0;padding:7px 0;display:flex;align-items:center;gap:9px}
+#more::before{content:"";width:11px;height:9px;background:repeating-linear-gradient(#a8b6ce 0 1px,transparent 1px 4px)}
+#more:hover{color:white}#action{padding:7px 20px;background:#23304a;border:1px solid #495a79;color:#edf1ff;font-weight:600}
+#action:hover{background:#334562}#action:disabled{opacity:.65}.drawer{position:absolute;bottom:100%;left:0;right:0;padding:16px clamp(22px,5vw,46px);background:#172235;border-block:1px solid #536581;box-shadow:0 -6px 16px #0003;z-index:4}
+.drawer h2{margin:0 0 6px}.drawer pre{font:13px/1.65 Consolas,"Microsoft JhengHei",sans-serif;color:#e0e6f6;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto;margin:0;user-select:text}
+body[data-phase="failed"],body[data-phase="wait"]{--accent:#f0c395;--lit:#f2c6a2}
+@media(max-width:610px){.brand{gap:9px}.clock{gap:6px}.copy{width:70%}.art{right:1%;width:27%}.plates{transform:scale(.73)}li{font-size:13px;gap:5px}}
+@media(max-height:450px){header{padding-block:12px}.hero{min-height:155px}.track{padding-block:12px 14px}footer{padding-block:8px}.copy{padding-block:13px}}
+@media(prefers-reduced-motion:reduce){*,*::after{transition:none!important}}
+</style>
+</head>
+<body data-phase="probe">
+<div class="shell">
+<header data-tauri-drag-region title="拖曳以移動視窗"><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><div>美股網格工作台<small lang="en">US GRID WORKBENCH</small></div></div><div class="clock"><span>啟動耗時</span><time id="elapsed">00:00</time></div></header>
+<main><section class="hero" aria-labelledby="title"><div class="copy" role="status"><div class="stage"><i class="signal"></i><span id="stage">啟動準備</span></div><h1 id="title">尋找工作台</h1><p id="message">正在確認這份帳本是否已有工作台開啟。</p></div><div class="art" aria-hidden="true"><div class="plates"><i class="plate"></i><i class="plate"></i><i class="plate"></i></div></div></section>
+<section class="track" aria-labelledby="track-title"><h2 id="track-title">啟動流程</h2><ol>
+<li data-state="active" aria-current="step"><b>01</b>尋找工作台</li><li><b>02</b>準備環境</li><li><b>03</b>載入引擎</li><li><b>04</b>開啟介面</li>
+</ol></section></main>
+<footer><button id="more" aria-expanded="false" aria-controls="details">啟動詳情</button><div class="drawer" id="details" hidden><h2>最近進度</h2><pre id="detail" tabindex="0"></pre></div><button id="action">取消準備</button></footer>
+</div>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const steps = [...document.querySelectorAll('ol li')];
+  const phases = ['probe','environment','engine','desktop'];
+  const titles = {probe:'尋找工作台', wait:'等候現有程序', environment:'準備執行環境', engine:'載入交易引擎', desktop:'開啟工作台', done:'環境已備妥', failed:'啟動需要處理'};
+  let index = 0, seconds = 0, tick = performance.now(), terminal = false, nativeVisible = true, timer;
+  const history = [];
+  function paintClock() {
+    const t = seconds + (terminal ? 0 : Math.floor((performance.now()-tick)/1000));
+    byId('elapsed').textContent = String(Math.floor(t/60)).padStart(2,'0') + ':' + String(t%60).padStart(2,'0');
+  }
+  function schedule() {
+    clearInterval(timer); paintClock();
+    if (nativeVisible && !document.hidden && !terminal) timer = setInterval(paintClock,1000);
+  }
+  window.gridStartupVisible = visible => { nativeVisible = visible; schedule(); };
+  function showDetails(open) {
+    byId('details').hidden = !open;
+    byId('more').setAttribute('aria-expanded',String(open));
+    byId('more').textContent = open ? '收起詳情' : '啟動詳情';
+  }
+  window.gridStartupUpdate = update => {
+    const {phase,message,detail,elapsed,canCancel} = update;
+    if (!Object.prototype.hasOwnProperty.call(titles,phase)) return;
+    if (phases.includes(phase)) index = phases.indexOf(phase);
+    terminal = Boolean(update.terminal);
+    seconds = Math.max(0,Math.floor(elapsed || 0)); tick = performance.now();
+    document.body.dataset.phase = phase;
+    byId('stage').textContent = phase === 'failed' ? '需要確認' : phase === 'wait' ? '等待中' : phase === 'done' ? '安裝完成' : '啟動準備';
+    byId('title').textContent = titles[phase];
+    byId('message').textContent = message;
+    for (const line of [message,detail]) {
+      if (line && history[history.length-1] !== line) history.push(line);
+    }
+    if (history.length > 12) history.splice(0,history.length-12);
+    byId('detail').textContent = history.join('\n');
+    steps.forEach((step,i) => {
+      const complete = i < index || (phase === 'done' && i <= 1);
+      step.dataset.state = complete ? 'complete' : i === index && phase !== 'done' ? 'active' : 'pending';
+      step.firstElementChild.textContent = complete ? '✓' : String(i+1).padStart(2,'0');
+      if (step.dataset.state === 'active') step.setAttribute('aria-current','step'); else step.removeAttribute('aria-current');
+    });
+    byId('action').textContent = terminal ? '關閉' : canCancel ? '取消準備' : '隱藏進度';
+    schedule();
+  };
+  byId('more').onclick = () => showDetails(byId('details').hidden);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !byId('details').hidden) {showDetails(false); byId('more').focus();} });
+  byId('action').onclick = async () => {
+    try { await window.__TAURI_INTERNALS__.invoke('startup_action'); }
+    catch { byId('message').textContent = '視窗操作未完成，請再試一次。'; }
+  };
+  byId('detail').textContent = byId('message').textContent;
+  document.addEventListener('visibilitychange',schedule); schedule();
+})();
+</script>
+</body>
+</html>

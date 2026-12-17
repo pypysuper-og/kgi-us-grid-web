@@ -5,7 +5,27 @@ import json
 import os
 from pathlib import Path
 import sys
+def signal_engine_initialization():
+    """The importing process reached the server. Only signal this launcher's event."""
+    if "--launch-id" not in sys.argv:
+        return
+    import ctypes
+    from ctypes import wintypes
 
+    index = sys.argv.index("--launch-id") + 1
+    nonce = sys.argv[index] if index < len(sys.argv) else ""
+    if len(nonce) != 32 or any(c not in "0123456789abcdef" for c in nonce):
+        return
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenEventW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.OpenEventW.restype = wintypes.HANDLE
+    kernel.SetEvent.argtypes = kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenEventW(2, False, "Local\\KGI.USGrid.engine." + nonce)
+    if handle:
+        try:
+            kernel.SetEvent(handle)
+        finally:
+            kernel.CloseHandle(handle)
 
 
 def bootstrap(event, **fields):
@@ -18,6 +38,8 @@ def bootstrap(event, **fields):
         directory = Path(sys.argv[sys.argv.index("--runtime") + 1])
     logs = directory.resolve().parent / "logs"
     logs.mkdir(parents=True, exist_ok=True)
+    if "--launch-id" in sys.argv:
+        fields["launch_id"] = sys.argv[sys.argv.index("--launch-id") + 1]
     with (logs / "bootstrap.jsonl").open("a", encoding="utf-8") as output:
         output.write(
             json.dumps(
@@ -61,6 +83,7 @@ def main():
         stage = "server_import"
         import run as run_module
 
+        signal_engine_initialization()
         run_module.main()
         bootstrap("launcher_finished", outcome="normal")
         return 0
@@ -94,7 +117,7 @@ def main():
                 diagnostic=diagnostic,
             )
         finally:
-            if "--no-browser" not in sys.argv:
+            if "--no-browser" not in sys.argv and "--launcher" not in sys.argv:
                 import ctypes
 
                 reason = (

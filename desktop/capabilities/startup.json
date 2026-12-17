@@ -1,0 +1,7 @@
+{
+  "identifier": "startup",
+  "description": "Local startup window control",
+  "windows": ["startup"],
+  "local": true,
+  "permissions": ["allow-startup-action", "core:window:allow-start-dragging"]
+}

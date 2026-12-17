@@ -17,6 +17,47 @@ function Get-GridRuntimeId([string]$Runtime) {
     } finally { $hash.Dispose() }
 }
 
+function Enter-GridStartupGate([string]$Name, [switch]$Immediate) {
+    $gate = [Threading.Mutex]::new($false, "Local\KGI.USGrid.$Name")
+    try {
+        try { $owned = $gate.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }
+        if ($owned) { return $gate }
+        $script:SetupStage = 'wait_startup'
+        if ($Immediate) {
+            $script:SetupDetail = '已有啟動或安裝程序正在準備環境。請等候完成後再執行安裝。'
+            throw 'Preparation already in progress'
+        }
+        $elapsed = [Diagnostics.Stopwatch]::StartNew()
+        $announced = $false
+        while ($elapsed.Elapsed.TotalMinutes -lt 25) {
+            $active = $null
+            if ($script:AttentionName -and [Threading.EventWaitHandle]::TryOpenExisting($script:AttentionName, [ref]$active)) {
+                try { $null = $active.Set() } finally { $active.Dispose() }
+                $script:StartupJoined = $true
+                $gate.Dispose()
+                return
+            }
+            if (-not $announced -and $elapsed.ElapsedMilliseconds -ge 500) {
+                Set-SetupProgress '另一個啟動或安裝程序正在準備。完成後會自動核對並開啟工作台。'
+                $announced = $true
+            }
+            Update-SetupProgress
+            if ($script:SetupCancelRequested) {
+                $script:SetupDetail = '已取消這一次等待。原來的準備程序會繼續執行。'
+                throw 'Wait cancelled'
+            }
+            try { $owned = $gate.WaitOne(250) } catch [Threading.AbandonedMutexException] { $owned = $true }
+            if ($owned) { return $gate }
+        }
+        $script:SetupDetail = '等候啟動或安裝已達 25 分鐘。請查看原來的準備視窗與紀錄。'
+        throw 'Preparation wait timed out'
+    } catch { $gate.Dispose(); throw }
+}
+
+function Exit-GridStartupGate($Gate) {
+    if ($Gate) { $Gate.ReleaseMutex(); $Gate.Dispose() }
+}
+
 function Invoke-GridStartupProbe([string]$Url) {
     # A bounded, read-only loopback request; never follow a redirect or a proxy.
     Add-Type -AssemblyName System.Net.Http
@@ -28,14 +69,19 @@ function Invoke-GridStartupProbe([string]$Url) {
     $client.MaxResponseContentBufferSize = 65536
     try {
         $request = $client.GetStringAsync($Url)
-        while ($script:SetupForm -and -not $request.IsCompleted) {
+        while (($script:SetupForm -or $script:NativeProgress) -and -not $request.IsCompleted) {
             Update-SetupProgress
             if ($script:SetupCanCancel -and $script:SetupCancelRequested) { return $null }
             [Threading.Thread]::Sleep(50)
         }
         return $request.GetAwaiter().GetResult()
     }
-    catch { return $null }
+    catch {
+        # A refused TCP connection cannot be a legacy HTTP server either.
+        $cause = $_.Exception.GetBaseException()
+        $script:GridConnectionRefused = $cause -is [Net.Sockets.SocketException] -and $cause.SocketErrorCode -eq 'ConnectionRefused'
+        return $null
+    }
     finally { $client.Dispose() }
 }
 
@@ -119,7 +165,15 @@ function Find-ExistingGridWorkbench([int]$Port, [string]$Runtime = '', [object]$
     }
     $url = "http://127.0.0.1:$Port/"
     try {
+        # A cold Windows loopback HTTP connect can spend seconds on an empty port.
+        # This snapshot is only a negative hint; a positive still requires live identity.
+        try {
+            $ports = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners().Port
+            if ($ports -notcontains $Port) { return $null }
+        } catch { }
+        $script:GridConnectionRefused = $false
         $healthText = Invoke-GridStartupProbe ($url + 'api/health')
+        if (-not $healthText -and $script:GridConnectionRefused) { return $null }
         $health = if ($healthText) { $healthText | ConvertFrom-Json } else { $null }
         if ($health -and $health.product) {
             # A modern identity mismatch is conclusive; do not downgrade to legacy matching.
@@ -170,10 +224,12 @@ function Open-ExistingGridWorkbench([hashtable]$Existing, [string]$Runtime = '',
     New-Item -ItemType Directory -Path $logs -Force | Out-Null
     $script:SetupLog = Join-Path $logs 'bootstrap.jsonl'
     $script:SetupStage = 'open_existing'
+    $script:SetupCanCancel = $false
     try {
         if (-not $NoBrowser) {
+            Set-SetupProgress '已找到同一份帳本，正在開啟既有工作台。'
             if ($Existing.presentation_mode -eq 'desktop' -and -not $Browser) {
-                $deadline = [DateTime]::UtcNow.AddSeconds(45)
+                $deadline = [DateTime]::UtcNow.AddSeconds(60)
                 while (-not $Existing.desktop_ready -and [DateTime]::UtcNow -lt $deadline) {
                     Set-SetupProgress '桌面視窗仍在載入，正在等待既有視窗。'
                     [Threading.Thread]::Sleep(200)
@@ -212,7 +268,30 @@ function Open-ExistingGridWorkbench([hashtable]$Existing, [string]$Runtime = '',
 function Write-SetupEvent([string]$Log, [string]$Event, [hashtable]$Fields = @{}) {
     $record = @{ at = (Get-Date).ToUniversalTime().ToString('o'); event = $Event }
     foreach ($key in $Fields.Keys) { $record[$key] = $Fields[$key] }
-    $record | ConvertTo-Json -Depth 6 -Compress | Add-Content -LiteralPath $Log -Encoding UTF8
+    # Multiple shortcuts can reach the same diagnostic log. Logging must never abort startup.
+    $bytes = [Text.Encoding]::UTF8.GetBytes(($record | ConvertTo-Json -Depth 6 -Compress) + [Environment]::NewLine)
+    try {
+        $stream = [IO.File]::Open($Log, 'Append', 'Write', 'ReadWrite')
+        try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    } catch [System.IO.IOException] { Write-Verbose "Unable to append startup event: $Event" }
+}
+
+function Get-GridFileSha256([string]$Path) {
+    # Windows PowerShell can inherit a module path without Get-FileHash.
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return ([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-', '').ToLowerInvariant() }
+        finally { $stream.Dispose() }
+    } finally { $algorithm.Dispose() }
+}
+
+function Expand-GridUvArchive([string]$Archive, [string]$Destination) {
+    $expected = 'd63f8e59cf76bcce9cb8a3eac6c1a89adce0f89a29bacca978c9bf842f419277'
+    if ((Get-GridFileSha256 -Path $Archive) -ne $expected) {
+        throw 'uv archive checksum mismatch'
+    }
+    Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force
 }
 
 function Get-GridFailureDiagnostic($Failure, [string]$File = '', $ExitCode = $null) {
@@ -233,10 +312,7 @@ function Get-GridFailureDiagnostic($Failure, [string]$File = '', $ExitCode = $nu
                 'project/' + $path.Substring($root.Length).Replace('\', '/')
             } else { 'external/' + [IO.Path]::GetFileName($path) }
             if (Test-Path -LiteralPath $path -PathType Leaf) {
-                $stream = [IO.File]::OpenRead($path)
-                $algorithm = [Security.Cryptography.SHA256]::Create()
-                try { $facts.sha256 = ([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-', '').ToLowerInvariant() }
-                finally { $algorithm.Dispose(); $stream.Dispose() }
+                $facts.sha256 = Get-GridFileSha256 -Path $path
             }
             $facts.file_evidence = 'selected_executable'
         } catch { $facts.file_evidence = 'UNAVAILABLE'; $facts.file_error_type = $_.Exception.GetType().Name }
@@ -305,10 +381,57 @@ function Protect-SetupOutput([string]$Text) {
     return $Text.Substring(0, [Math]::Min($Text.Length, 1200))
 }
 
+function Start-GridProgressHost {
+    $script:NativeAttempted = $true
+    $bin = Join-Path $PSScriptRoot 'desktop\bin'
+    try {
+        # Source-only distributions and older hosts use the existing native fallback.
+        $receipt = Get-Content -LiteralPath (Join-Path $bin 'BUILD.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($receipt.startup_protocol -ne 1) { return }
+        $info = New-Object Diagnostics.ProcessStartInfo
+        $info.FileName = Join-Path $bin 'us-grid-desktop.exe'
+        # Match TauriHost's data directory so WebView2 can reuse the browser
+        # process at handoff. Each top-level window keeps its own origin and IPC scope.
+        $profile = Join-Path (Get-GridRuntime $script:ProgressRuntime) 'tauri-webview'
+        $info.Arguments = '--startup-progress ' + (ConvertTo-NativeArgument $profile)
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardInput = $true
+        $info.RedirectStandardOutput = $true
+        $info.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $script:NativeProgress = [Diagnostics.Process]::Start($info)
+        $script:ProgressWriter = New-Object IO.StreamWriter($script:NativeProgress.StandardInput.BaseStream, (New-Object Text.UTF8Encoding($false)))
+        $script:ProgressWriter.AutoFlush = $true
+        $script:NativeRead = $script:NativeProgress.StandardOutput.ReadLineAsync()
+    } catch { Close-GridProgressHost }
+}
+
+function Close-GridProgressHost {
+    if ($script:NativeProgress) {
+        try { $script:NativeProgress.StandardInput.Close() } catch { }
+        $script:NativeProgress.Dispose()
+        $script:NativeProgress = $null
+    }
+    $script:ProgressWriter = $null
+}
+
+function Send-GridProgress([string]$Phase, [string]$Message, [string]$Detail = '', [switch]$Terminal) {
+    if (-not $script:NativeProgress) { return }
+    try {
+        if ($script:NativeProgress.HasExited) { throw 'Progress host exited' }
+        $snapshot = @{ phase = $Phase; message = $Message; detail = $Detail; terminal = [bool]$Terminal
+            canCancel = [bool]$script:SetupCanCancel; elapsed = [int]([DateTime]::UtcNow - $script:SetupStarted).TotalSeconds }
+        $script:ProgressWriter.WriteLine(($snapshot | ConvertTo-Json -Compress))
+    } catch { Close-GridProgressHost }
+}
+
 function Add-SetupMessage([string]$Text) {
     $script:SetupLastActivity = [DateTime]::UtcNow
     $script:SetupMessages = @($script:SetupMessages + $Text | Select-Object -Last 120)
     if ($script:SetupNoUI) { Write-Host $Text }
+    elseif ($script:NativeProgress) {
+        Send-GridProgress $script:ProgressPhase $script:ProgressTitle ($script:SetupMessages | Select-Object -Last 1)
+    }
     elseif ($script:SetupOutput) {
         $script:SetupOutput.Lines = [string[]]$script:SetupMessages
         $script:SetupOutput.SelectionStart = $script:SetupOutput.TextLength
@@ -317,6 +440,23 @@ function Add-SetupMessage([string]$Text) {
 }
 
 function Update-SetupProgress {
+    if ($script:Attention -and $script:Attention.WaitOne(0)) {
+        if ($script:NativeProgress) {
+            try { $script:ProgressWriter.WriteLine('"activate"') } catch { Close-GridProgressHost }
+        } elseif ($script:SetupForm) { $script:SetupForm.Show(); $script:SetupForm.Activate() }
+    }
+    if ($script:NativeProgress) {
+        while ($script:NativeRead.IsCompleted) {
+            try { $line = $script:NativeRead.GetAwaiter().GetResult() } catch { $line = $null }
+            if ($null -eq $line) {
+                Close-GridProgressHost
+                Set-SetupProgress $script:ProgressTitle
+                break
+            }
+            if ($line -eq '{"event":"cancel"}' -and $script:SetupCanCancel) { $script:SetupCancelRequested = $true }
+            $script:NativeRead = $script:NativeProgress.StandardOutput.ReadLineAsync()
+        }
+    }
     if ($script:SetupStatus) {
         $elapsed = [DateTime]::UtcNow - $script:SetupStarted
         $idle = [int]([DateTime]::UtcNow - $script:SetupLastActivity).TotalSeconds
@@ -437,7 +577,12 @@ function Invoke-SetupProcess([string]$File, [string[]]$Arguments, [string]$Log,
     } finally { $process.Dispose() }
 }
 
-function Initialize-SetupProgress([switch]$NoUI) {
+function Initialize-SetupProgress([switch]$NoUI, [string]$Runtime = '') {
+    $script:ProgressRuntime = $Runtime
+    $script:NativeAttempted = $false
+    $script:NativeProgress = $null
+    $script:ProgressPhase = 'probe'
+    $script:ProgressTitle = '正在尋找工作台'
     $script:SetupForm = $null
     $script:SetupLabel = $null
     $script:SetupOutput = $null
@@ -456,6 +601,7 @@ function Initialize-SetupProgress([switch]$NoUI) {
 }
 
 function Close-SetupProgress {
+    Close-GridProgressHost
     if ($script:SetupForm) {
         $script:SetupForm.Close()
         $script:SetupForm.Dispose()
@@ -470,6 +616,21 @@ function Close-SetupProgress {
 
 function Set-SetupProgress([string]$Text, [switch]$NoUI) {
     if ($NoUI -or $script:SetupNoUI) { Write-Host $Text; return }
+    $script:ProgressTitle = $Text
+    $script:ProgressPhase = switch ($script:SetupStage) {
+        'probe_existing' { 'probe' }
+        'wait_startup' { 'wait' }
+        'server_startup' { 'engine' }
+        'desktop_startup' { 'desktop' }
+        'open_existing' { 'desktop' }
+        'open_browser' { 'desktop' }
+        default { 'environment' }
+    }
+    if (-not $script:NativeAttempted) { Start-GridProgressHost }
+    if ($script:NativeProgress) {
+        Send-GridProgress $script:ProgressPhase $Text
+        if ($script:NativeProgress) { return }
+    }
     if (-not $script:SetupForm) {
         Add-Type -AssemblyName System.Windows.Forms
         $script:SetupForm = New-Object Windows.Forms.Form
@@ -516,20 +677,59 @@ function Set-SetupProgress([string]$Text, [switch]$NoUI) {
     Update-SetupProgress
 }
 
+# Allow the actor's 300s total budget plus Python startup/cleanup. The initial
+# fallback also covers imports if the launch-specific engine signal is unavailable.
 function Wait-GridWorkbench([int]$Port, [string]$Runtime, [Diagnostics.Process]$Backend,
-                             [int]$Timeout = 180, [string]$LaunchId = '') {
+                             [int]$Timeout = 360, [string]$LaunchId = '', $EngineSignal = $null,
+                             [int]$EngineTimeout = 330, [int]$DesktopTimeout = 60) {
     $script:SetupStage = 'server_startup'
     $script:SetupCanCancel = $false
     if ($script:SetupCancel) { $script:SetupCancel.Text = '隱藏提示' }
     if ($script:SetupNote) { $script:SetupNote.Text = '完成後自動開啟桌面工作台或所選瀏覽器；隱藏提示只收起此視窗，程式繼續啟動。' }
-    Set-SetupProgress '環境已就緒；正在載入市場日曆與帳本。完成後會自動開啟工作台。'
+    Set-SetupProgress '環境已就緒，正在載入 Python 引擎與必要元件。'
     $started = [DateTime]::UtcNow
-    # One owned launch, one finite readiness deadline; never kill or relaunch on timeout.
-    $deadline = $started.AddSeconds($Timeout)
-    while ([DateTime]::UtcNow -lt $deadline) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    $limit = $Timeout
+    $engineSeen = $false
+    $desktopSeen = $false
+    while ($true) {
         Update-SetupProgress
+        if ($EngineSignal -and -not $engineSeen -and $EngineSignal.WaitOne(0)) {
+            $engineSeen = $true
+            if (-not $desktopSeen) {
+                $limit = $EngineTimeout
+                $clock.Restart()
+                Set-SetupProgress '正在開啟帳本並準備市場日曆。第一次建立帳本索引可能需要較多時間。'
+                Write-SetupEvent $script:SetupLog 'workbench_engine_initializing' @{ timeout_seconds = $limit }
+            }
+        }
         if ($Backend.HasExited) {
             $script:SetupDetail = "後端未完成啟動（退出碼：$($Backend.ExitCode)）。請保留紀錄並重新檢查環境。"
+            if ($LaunchId) {
+                foreach ($line in (Get-Content -LiteralPath $script:SetupLog -Encoding UTF8 -Tail 40 -ErrorAction SilentlyContinue)) {
+                    try { $failure = $line | ConvertFrom-Json } catch { continue }
+                    if ($failure.event -ne 'launcher_failed' -or $failure.launch_id -ne $LaunchId) { continue }
+                    if ($failure.detail.reason -eq 'webview2_runtime_missing') {
+                        $script:SetupDetail = '找不到 WebView2 Runtime。可使用 start.vbs --browser 開啟瀏覽器介面，或安裝 Microsoft WebView2 Evergreen Runtime。'
+                    } elseif ($failure.detail.reason -eq 'tauri_desktop_missing') {
+                        $script:SetupDetail = '找不到桌面執行檔。請使用 Windows 執行包，或以 start.vbs --browser 開啟瀏覽器。'
+                    } elseif ($failure.detail.stage -eq 'actor_initialization' -and $failure.detail.reason -eq 'timeout') {
+                        $stepName = switch ($failure.detail.phase) {
+                            'database' { '開啟資料庫' }
+                            'snapshot_index' { '建立帳本索引' }
+                            'market_calendar' { '準備市場日曆' }
+                            'restore_books' { '還原模擬帳本' }
+                            'books_restored' { '整理工作台資料' }
+                            default { '初始化引擎' }
+                        }
+                        $scope = if ($failure.detail.limit -eq 'total') { '引擎初始化已達時間上限' } else { '這個步驟沒有進展' }
+                        $script:SetupDetail = "啟動停在「$($stepName)」。$($scope)（$($failure.detail.timeout_seconds) 秒），請查看啟動紀錄。"
+                    } else {
+                        $script:SetupDetail = "引擎在 $($failure.detail.stage) 階段結束（$($failure.detail.reason)）。請查看啟動紀錄。"
+                    }
+                    break
+                }
+            }
             Write-SetupEvent $script:SetupLog 'workbench_startup_failed' @{ exit_code = $Backend.ExitCode }
             Write-GridFailureDiagnostic $null -File $script:SetupExecutable -ExitCode $Backend.ExitCode
             throw 'Workbench exited before readiness'
@@ -538,35 +738,44 @@ function Wait-GridWorkbench([int]$Port, [string]$Runtime, [Diagnostics.Process]$
         # fall through to slow CIM initialization while the new server becomes ready.
         $currentPort = $Port
         $endpoint = $null
+        $canProbe = $true
         if ($Port -eq 0 -or $LaunchId) {
             $endpoint = Read-GridEndpoint $Runtime
             # Windows venv redirectors have a different PID from the interpreter.
             # Bind this launch by its nonce, then validate the engine's own identity.
             if (-not $endpoint -or ($LaunchId -and $endpoint.launch_id -ne $LaunchId) -or
                 ($Port -ne 0 -and [int]$endpoint.port -ne $Port)) {
-                [Threading.Thread]::Sleep(200)
-                continue
-            }
-            $currentPort = [int]$endpoint.port
+                $canProbe = $false
+            } else { $currentPort = [int]$endpoint.port }
         }
-        $healthText = Invoke-GridStartupProbe "http://127.0.0.1:$currentPort/api/health"
+        $healthText = if ($canProbe) { Invoke-GridStartupProbe "http://127.0.0.1:$currentPort/api/health" }
         $health = $null
         if ($healthText) { try { $health = $healthText | ConvertFrom-Json } catch { } }
         $ready = Get-GridHealthWorkbench -Health $health -Port $currentPort -Runtime $Runtime
-        if ($ready -and (-not $endpoint -or ($ready.instance -eq $endpoint.instance -and $ready.backend_pid -eq [int]$endpoint.pid)) -and
-            ($ready.presentation_mode -ne 'desktop' -or $ready.desktop_ready)) {
-            Write-SetupEvent $script:SetupLog 'workbench_ready' @{
-                backend_pid = $ready.backend_pid; port = $currentPort
-                elapsed_seconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 3)
+        if ($ready -and (-not $endpoint -or ($ready.instance -eq $endpoint.instance -and $ready.backend_pid -eq [int]$endpoint.pid))) {
+            if ($ready.presentation_mode -eq 'desktop' -and -not $ready.desktop_ready) {
+                if (-not $desktopSeen) {
+                    $desktopSeen = $true
+                    $script:SetupStage = 'desktop_startup'
+                    $limit = $DesktopTimeout
+                    $clock.Restart()
+                    Set-SetupProgress '帳本與引擎已就緒，正在開啟桌面視窗。'
+                }
+            } else {
+                Write-SetupEvent $script:SetupLog 'workbench_ready' @{
+                    backend_pid = $ready.backend_pid; port = $currentPort
+                    elapsed_seconds = [Math]::Round(([DateTime]::UtcNow - $started).TotalSeconds, 3)
+                }
+                return $ready
             }
-            return $ready
         }
-        [Threading.Thread]::Sleep(200)
+        if ($clock.Elapsed.TotalSeconds -ge $limit) { break }
+        [Threading.Thread]::Sleep(350)
     }
     $hint = '若稍後完成，可重新執行 start 喚回既有工作台。'
-    if ($currentPort -gt 0) { $hint = "若稍後完成，可開啟 http://127.0.0.1:$currentPort/。" }
-    $script:SetupDetail = "啟動等待超過 $Timeout 秒；背景程序狀態尚未確認，沒有重啟或強制停止。請查看紀錄，勿刪除鎖檔。$hint"
-    Write-SetupEvent $script:SetupLog 'workbench_startup_timeout' @{ timeout_seconds = $Timeout; port = $Port }
+    if ($desktopSeen) { $hint = '已確認引擎就緒，桌面尚未回報完成。可使用 start.vbs --browser 開啟同一個工作台。' }
+    $script:SetupDetail = "目前階段已等候 $limit 秒；沒有重啟或強制停止。$hint"
+    Write-SetupEvent $script:SetupLog 'workbench_startup_timeout' @{ stage = $script:SetupStage; timeout_seconds = $limit; port = $Port }
     throw 'Workbench readiness timeout'
 }
 
@@ -580,7 +789,7 @@ function Initialize-GridEnvironment([string]$Runtime = '', [switch]$NoUI, [switc
     New-Item -ItemType Directory -Path $directory, $logDirectory -Force | Out-Null
     $log = Join-Path $logDirectory 'bootstrap.jsonl'
     $script:SetupLog = $log
-    if (-not $script:SetupStarted) { Initialize-SetupProgress -NoUI:$NoUI }
+    if (-not $script:SetupStarted) { Initialize-SetupProgress -NoUI:$NoUI -Runtime $Runtime }
     $script:SetupStage = 'environment_lock'
     $environmentLock = $null
     $runtimeLock = $null
@@ -630,11 +839,7 @@ function Initialize-GridEnvironment([string]$Runtime = '', [switch]$NoUI, [switc
                     }
                     $null = $download.GetAwaiter().GetResult()
                 } finally { $client.Dispose() }
-                $expected = 'd63f8e59cf76bcce9cb8a3eac6c1a89adce0f89a29bacca978c9bf842f419277'
-                if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) {
-                    throw 'uv archive checksum mismatch'
-                }
-                Expand-Archive -LiteralPath $archive -DestinationPath (Split-Path -Parent $localUv) -Force
+                Expand-GridUvArchive -Archive $archive -Destination (Split-Path -Parent $localUv)
                 $UvPath = $localUv
             }
         }
@@ -681,14 +886,21 @@ function Initialize-GridEnvironment([string]$Runtime = '', [switch]$NoUI, [switc
 
 function Show-SetupFailure([switch]$NoUI) {
     $message = "環境準備或啟動未完成（階段：$script:SetupStage）。`n$script:SetupDetail`n可執行 start 重新檢查；需要重裝套件時用 install.vbs -Repair。`n紀錄：$script:SetupLog"
-    if ($script:SetupStage -eq 'open_existing') {
-        $message = "$script:SetupDetail`n既有程序、登入與交易監控仍保持運行。`n紀錄：$script:SetupLog"
+    if ($script:SetupStage -in @('open_existing','environment_lock','runtime_lock','wait_startup','server_startup','desktop_startup')) {
+        $message = "$script:SetupDetail`n紀錄：$script:SetupLog"
     }
-    if ($script:SetupDiagnostic) {
+    if ($script:SetupDiagnostic -and $script:SetupStage -notin @('environment_lock','runtime_lock','wait_startup')) {
         $facts = $script:SetupDiagnostic
-        $message += "`n相關程式檔：$($facts.file)`nSHA-256：$($facts.sha256)`nWindows 錯誤碼：$($facts.winerror)；HRESULT：$($facts.hresult)；程序退出碼：$($facts.process_exit_code)`n請保留原生相依盤點 .bootstrap/windows-native-inventory.json。原因仍需核對事件，尚未確認是 SAC 阻擋。"
+        foreach ($field in @('file','sha256','winerror','hresult','process_exit_code')) {
+            if ($null -ne $facts[$field] -and [string]$facts[$field] -ne '') { $message += "`n${field} = $($facts[$field])" }
+        }
     }
     if ($NoUI) { Write-Host $message; return }
+    if ($script:NativeProgress) {
+        $summary = if ($script:SetupDetail) { $script:SetupDetail } else { '請展開啟動詳情，查看目前階段與紀錄位置。' }
+        Send-GridProgress 'failed' $summary $message -Terminal
+        if ($script:NativeProgress) { return }
+    }
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [Windows.Forms.MessageBox]::Show($message, '美股網格工作台', 'OK', 'Error') | Out-Null

@@ -151,6 +151,52 @@ class Store:
     def rows(self, sql, args=()):
         return [dict(r) for r in self.db.execute(sql, args)]
 
+    def ensure_snapshot_index(self, progress):
+        # This is the only full pass over an old ledger. Keep it separate from schema setup
+        # so the startup watchdog can see actual SQLite work and interrupt a cancelled build.
+        if self.db.execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='index' AND tbl_name='broker_snapshots' "
+            "AND name='broker_snapshots_owner'"
+        ).fetchone():
+            return
+        interval = 4096
+        instructions = 0
+
+        def advanced():
+            nonlocal instructions
+            instructions += interval
+            return progress(instructions)
+
+        if progress(0):
+            raise InterruptedError("已停止建立帳本索引")
+        self.db.set_progress_handler(advanced, interval)
+        try:
+            self.db.execute("CREATE INDEX IF NOT EXISTS broker_snapshots_owner ON broker_snapshots(owner)")
+        finally:
+            self.db.set_progress_handler(None, 0)
+
+    def latest_paper_books(self):
+        # Seek directly to the next owner. DISTINCT would still walk every index entry.
+        # id is the rowid, so within one owner the same index supports a backwards seek.
+        # A later position-only snapshot must not hide that owner's last saved book.
+        return self.rows(
+            """
+            WITH RECURSIVE owners(owner) AS (
+                SELECT min(owner) FROM broker_snapshots
+                UNION ALL
+                SELECT (SELECT min(b.owner) FROM broker_snapshots AS b WHERE b.owner > owners.owner)
+                FROM owners WHERE owner IS NOT NULL
+            )
+            SELECT s.owner, s.data FROM owners
+            JOIN broker_snapshots AS s ON s.id = (
+                SELECT id FROM broker_snapshots
+                WHERE owner = owners.owner AND json_type(data, '$.paper_book') IS NOT NULL
+                ORDER BY id DESC LIMIT 1
+            )
+            WHERE owners.owner IS NOT NULL ORDER BY s.id
+            """
+        )
+
     def preferences(self):
         rows = self.rows("SELECT data FROM ui_preferences WHERE id=1")
         return json.loads(rows[0]["data"]) if rows else {"left": 50, "upper": 46, "font_size": 14}

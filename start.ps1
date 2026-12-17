@@ -17,15 +17,37 @@ if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
 Set-Location -LiteralPath $PSScriptRoot
 . (Join-Path $PSScriptRoot 'bootstrap.ps1')
 $backend = $null
+$projectGate = $null
+$runtimeGate = $null
+$engineSignal = $null
+$script:Attention = $null
+$script:AttentionName = ''
+$script:StartupJoined = $false
 try {
-    Initialize-SetupProgress -NoUI:$NoBrowser
+    Initialize-SetupProgress -NoUI:$NoBrowser -Runtime $Runtime
     $logDirectory = Join-Path (Split-Path -Parent (Get-GridRuntime $Runtime)) 'logs'
     New-Item -ItemType Directory -Path $logDirectory -Force | Out-Null
     $script:SetupLog = Join-Path $logDirectory 'bootstrap.jsonl'
     $script:SetupStage = 'probe_existing'
     Write-SetupEvent $script:SetupLog 'startup_started' @{ pid = $PID; port = $Port }
+    $runtimeId = Get-GridRuntimeId $Runtime
+    if (-not $NoBrowser) {
+        $script:AttentionName = "Local\KGI.USGrid.show.$runtimeId.$Port.$([int][bool]$Browser)"
+    }
+    # Always acquire in project/runtime order. Both locks die with the owning process.
+    $projectGate = Enter-GridStartupGate ('project.' + (Get-GridRuntimeId $PSScriptRoot))
+    if (-not $script:StartupJoined) { $runtimeGate = Enter-GridStartupGate ('runtime.' + $runtimeId) }
+    if ($script:StartupJoined) {
+        Write-SetupEvent $script:SetupLog 'startup_joined' @{ port = $Port }
+        exit 0
+    }
+    if ($script:AttentionName) {
+        $script:Attention = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, $script:AttentionName)
+    }
+    $script:SetupStage = 'probe_existing'
     Set-SetupProgress '正在啟動；先檢查是否已有工作台，再檢查必要環境。' -NoUI:$NoBrowser
     $existing = Find-ExistingGridWorkbench -Port $Port -Runtime $Runtime
+    Update-SetupProgress
     if ($script:SetupCancelRequested) {
         $script:SetupDetail = '已取消啟動；沒有啟動新的工作台。'
         throw 'Startup cancelled'
@@ -35,20 +57,27 @@ try {
         exit 0
     }
     $pythonWindowless = Initialize-GridEnvironment -Runtime $Runtime -NoUI:$NoBrowser -UvPath $UvPath -KeepProgress
+    Update-SetupProgress
+    if ($script:SetupCancelRequested) {
+        $script:SetupDetail = '已取消準備，尚未啟動引擎。'
+        throw 'Startup cancelled'
+    }
+    $script:SetupCanCancel = $false
     $script:SetupStage = 'launch_windowless'
     $entryScript = Join-Path $PSScriptRoot 'launch.pyw'
     $script:SetupExecutable = $pythonWindowless
     if (-not (Test-Path -LiteralPath $pythonWindowless)) { throw 'Windowless Python missing' }
     # The desktop host owns its native window; this launcher opens the optional browser.
     $launchId = [guid]::NewGuid().ToString('N')
+    $engineSignal = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::ManualReset, "Local\KGI.USGrid.engine.$launchId")
     $launchArguments = @('-X', 'utf8', $entryScript, '--port', [string]$Port, '--launcher', '--launch-id', $launchId)
     if ($NoBrowser) { $launchArguments += '--no-browser' }
     if ($Browser) { $launchArguments += '--browser' }
     if ($Runtime) { $launchArguments += @('--runtime', $Runtime) }
     $quoted = ($launchArguments | ForEach-Object { ConvertTo-NativeArgument $_ }) -join ' '
     $backend = Start-Process -FilePath $pythonWindowless -ArgumentList $quoted -WorkingDirectory $PSScriptRoot -WindowStyle Hidden -PassThru
+    $ready = Wait-GridWorkbench -Port $Port -Runtime $Runtime -Backend $backend -LaunchId $launchId -EngineSignal $engineSignal
     if (-not $NoBrowser) {
-        $ready = Wait-GridWorkbench -Port $Port -Runtime $Runtime -Backend $backend -LaunchId $launchId
         $Port = ([uri]$ready.url).Port
         if ($ready.presentation_mode -eq 'desktop') {
             Set-SetupProgress '桌面工作台已就緒。'
@@ -66,7 +95,12 @@ try {
         }
     }
 } catch {
-    Write-GridFailureDiagnostic $_ -File $script:SetupExecutable
+    $failure = $_
+    if (-not $script:SetupDetail) { $script:SetupDetail = Protect-SetupOutput $failure.Exception.GetBaseException().Message }
+    if ($script:Attention) { $script:Attention.Dispose(); $script:Attention = $null }
+    Exit-GridStartupGate $runtimeGate; $runtimeGate = $null
+    Exit-GridStartupGate $projectGate; $projectGate = $null
+    Write-GridFailureDiagnostic $failure -File $script:SetupExecutable
     if ($script:SetupStage -in @('environment_lock', 'runtime_lock')) {
         # Another launch may have become ready after the first read-only probe.
         $existing = Find-ExistingGridWorkbench -Port $Port -Runtime $Runtime
@@ -82,6 +116,10 @@ try {
     Show-SetupFailure -NoUI:$NoBrowser
     exit 1
 } finally {
+    if ($script:Attention) { $script:Attention.Dispose() }
+    Exit-GridStartupGate $runtimeGate
+    Exit-GridStartupGate $projectGate
+    if ($engineSignal) { $engineSignal.Dispose() }
     Close-SetupProgress
     if ($backend) { $backend.Dispose() }
 }

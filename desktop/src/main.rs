@@ -6,6 +6,7 @@ use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+mod startup;
 
 #[derive(Default)]
 struct CloseState(AtomicBool);
@@ -54,7 +55,11 @@ fn loopback_url(value: &str) -> Result<Url, &'static str> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let url = loopback_url(&args.next().ok_or("start with start.vbs")?)?;
+    let mode = args.next().ok_or("start with start.vbs")?;
+    if mode == "--startup-progress" {
+        return startup::run(args.next().ok_or("missing startup webview directory")?.into());
+    }
+    let url = loopback_url(&mode)?;
     let profile = args.next().ok_or("missing webview data directory")?;
     let origin = url.origin();
     let initialization = format!(

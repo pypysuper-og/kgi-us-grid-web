@@ -55,17 +55,17 @@ def validate_native_paths(data):
                 raise ValueError("Native artifact contains local build paths; inspect path remapping")
 
 
-def build():
+def build(bin_dir=None):
     environment = build_environment()
     command = ["cargo", "build", "--release", "--locked", "--manifest-path", "desktop/Cargo.toml", "--jobs", "4"]
     subprocess.run(command, cwd=ROOT, env=environment, check=True)
     candidate = ROOT / "dist/tauri-target/release/us-grid-desktop.exe"
     validate_native_paths(candidate.read_bytes())
-    destination = ROOT / "desktop/bin/us-grid-desktop.exe"
+    destination = (bin_dir or ROOT / "desktop/bin") / "us-grid-desktop.exe"
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(candidate, destination)
     receipt = {
-        "artifact_sha256": hashlib.sha256(destination.read_bytes()).hexdigest(),
+        "artifact_sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "startup_protocol": 1,
         "source_inputs": source_inputs(), "command": command,
         "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "build_path_remapping": "Project, user home and Rust stores use logical roots",
@@ -123,9 +123,11 @@ def source_package():
     return write_distribution(data, "source")
 
 
-def package():
-    executable = ROOT / "desktop/bin/us-grid-desktop.exe"
+def package(bin_dir=None):
+    executable = (bin_dir or ROOT / "desktop/bin") / "us-grid-desktop.exe"
     receipt = json.loads(executable.with_name("BUILD.json").read_text(encoding="utf-8"))
+    if receipt.get("startup_protocol") != 1:
+        raise ValueError("Desktop startup progress support is missing; rebuild the desktop host")
     if receipt["source_inputs"] != source_inputs() or receipt["artifact_sha256"] != hashlib.sha256(executable.read_bytes()).hexdigest():
         raise ValueError("Native source or artifact changed; build before packaging")
     data = payload()
@@ -150,12 +152,13 @@ if __name__ == "__main__":
     parser.add_argument("--package", action="store_true")
     parser.add_argument("--package-only", action="store_true")
     parser.add_argument("--source-only", action="store_true")
+    parser.add_argument("--bin-dir", type=Path, help="Stage the native build separately from an open desktop host")
     arguments = parser.parse_args()
     if arguments.source_only:
         print(source_package())
         raise SystemExit(0)
     if not arguments.package_only:
-        print(build())
+        print(build(arguments.bin_dir))
     if arguments.package or arguments.package_only:
         print(source_package())
-        print(package())
+        print(package(arguments.bin_dir))
