@@ -119,6 +119,10 @@ const WorkspaceView = (() => {
   const allowed=Object.entries(grid.next).filter(([,v])=>v.allowed);
   if(!allowed.length)return result("position_limit","目前部位或界線沒有可新增的網格單",`買進：${grid.next.buy.reason}；賣出：${grid.next.sell.reason}。`,"waiting");
   const crossed=allowed.find(([side,v])=>side==="buy"?Number(engine.price)<=v.price:Number(engine.price)>=v.price);
+  if(crossed&&(s.mode==="demo"||s.mode==="paper")){
+   const [side,level]=crossed,wait=s.mode==="demo"?"等待下次送入行情":"等待下次查價";
+   return result("triggered",`已達${side==="buy"?"買價":"賣價"} USD ${money(level.price)}，${wait}`,"觸價不代表已送單。每次最多成交一格，下次查價仍符合條件才會模擬成交。","waiting");
+  }
   if(crossed)return result("triggered","已觸及網格價，等待引擎查核結果","尚不代表已送單或成交，仍需確認交易條件與券商結果。","waiting");
   const wording=allowed.map(([side,v])=>`${side==="buy"?"跌至":"漲至"} USD ${money(v.price)} ${side==="buy"?"買進":"賣出"} ${p.quantity} 股`).join("；");
   const blocked=Object.entries(grid.next).filter(([,v])=>!v.allowed).map(([side,v])=>`${side==="buy"?"買進":"賣出"}：${v.reason}`).join("；");

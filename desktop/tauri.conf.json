@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "美股網格工作台",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "identifier": "org.pypysuper.us-grid-workbench",
   "build": { "frontendDist": "assets" },
   "app": {

@@ -229,7 +229,7 @@ def create_app(path=None, service_factory=Service):
     @app.get("/api/session")
     def session():
         return {
-            "token": token, "instance": instance, "version": "0.1.18",
+            "token": token, "instance": instance, "version": "0.1.19",
             "force_shutdown_supported": app.state.force_shutdown_callback is not None,
         }
 
@@ -240,7 +240,7 @@ def create_app(path=None, service_factory=Service):
             "product": "kgi-us-grid-web",
             "protocol": 1,
             "instance": instance,
-            "version": "0.1.18",
+            "version": "0.1.19",
             "pid": os.getpid(),
             "runtime_id": runtime_identity(directory),
             "ready": service.thread.is_alive() and not service.stop_event.is_set() and service.error is None,

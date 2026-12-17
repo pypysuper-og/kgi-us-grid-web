@@ -32,8 +32,12 @@ class PaperBroker:
         if order["status"] not in TERMINAL:
             order["status"] = "canceled"
 
-    def quote(self, symbol, price, fill_limit=None):
-        for order in self.book["orders"].values():
+    def quote(self, symbol, price, fill_limit=None, *, only_org=None):
+        """Return the strategies whose orders completed on this price check."""
+        completed = set()
+        orders = self.book["orders"]
+        candidates = orders.values() if only_org is None else (orders[only_org],)
+        for order in candidates:
             if order["symbol"] != symbol or order["status"] in TERMINAL:
                 continue
             limit = decimal(order["price"])
@@ -50,9 +54,13 @@ class PaperBroker:
                 quantity if order["side"] == "buy" else -quantity
             )
             order["filled"] += quantity
-            order["filled_value"] = str(decimal(order["filled_value"]) + Decimal(quantity) * limit)
+            # The limit determines eligibility. A gap supplies no trades at skipped grid prices.
+            order["filled_value"] = str(decimal(order["filled_value"]) + Decimal(quantity) * price)
             order["status"] = "filled" if order["filled"] == order["quantity"] else "partially_filled"
             order["time"] = utcnow().isoformat()
+            if order["status"] == "filled" and "strategy_id" in order:
+                completed.add(order["strategy_id"])
+        return completed
 
     def reports(self):
         return list(deepcopy(self.book["orders"]).values())

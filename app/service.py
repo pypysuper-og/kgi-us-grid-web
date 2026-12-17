@@ -502,21 +502,29 @@ class Core:
             generation=self.generation,
             source="離線情境行情",
         )
-        self.paper("demo").quote(symbol, value, fill_limit)
+        completed = self.paper("demo").quote(symbol, value, fill_limit)
         self.save_book("demo")
-        self.sync_reports("demo", "demo")
+        self.sync_reports("demo", "demo", paper_pending_only=True)
         for row in self.store.strategies():
             if row["mode"] == "demo" and row["params"]["symbol"] == symbol:
-                self.on_quote(row["id"], row["revision"], q, fill_limit)
+                self.on_quote(row["id"], row["revision"], q, fill_limit, paper_completed=completed)
         return {"symbol": symbol, "price": str(value)}
 
-    def on_quote(self, sid, revision, quote, fill_limit=None):
+    def on_quote(self, sid, revision, quote, fill_limit=None, *, paper_completed=()):
         if self.shutdown_requested.is_set():
             return
         row, p = self.params(sid)
         if revision != row["revision"] or quote.generation != self.generation or quote.symbol != p.symbol:
             return
         self.quotes[sid] = quote.model_dump(mode="json")
+        # A quote that completes a working simulated order is already used by that
+        # strategy. A later poll can use the same price if it is still fresh.
+        if p.mode in ("demo", "paper") and sid in paper_completed:
+            return
+        self._evaluate_grid_level(row, p, quote, fill_limit)
+
+    def _evaluate_grid_level(self, row, p, quote, fill_limit):
+        sid = row["id"]
         if self.fault or row["status"] != "active" or not row["reconciled"] or self.store.pending(sid):
             return
         if p.end_date < utcnow().astimezone(TW).date():
@@ -715,10 +723,11 @@ class Core:
                 broker_reference=broker_reference(org, bid),
             )
             if p.mode != "live":
-                self.paper(row["owner"]).quote(p.symbol, quote.price, fill_limit)
+                # Existing orders already saw this update. Only match the newly created order.
+                self.paper(row["owner"]).quote(p.symbol, quote.price, fill_limit, only_org=org)
                 self.save_book(row["owner"])
             if not self.shutdown_requested.is_set():
-                self.sync_reports(row["owner"], p.mode)
+                self.sync_reports(row["owner"], p.mode, paper_pending_only=p.mode != "live")
         except (ShutdownBeforeDispatch, RejectionDispatchChanged) as exc:
             self.session_order_count -= 1
             self.store.not_sent(order["id"])
@@ -734,7 +743,7 @@ class Core:
             if recovery_fence and recovery_fence.get("committed") and state.get("next_quote") is recovery_fence:
                 state.pop("next_quote")
 
-    def sync_reports(self, owner, mode):
+    def sync_reports(self, owner, mode, *, paper_pending_only=False):
         reports = self.broker.reports() if mode == "live" else self.paper(owner).reports()
         local = [o for o in self.store.orders() if o["owner"] == owner]
         if mode == "live":
@@ -742,6 +751,10 @@ class Core:
             recovered_orgs = {r["broker_org"] for r in recovered}
             reports = [r for r in reports if r["broker_org"] not in recovered_orgs] + recovered
         for order in local:
+            # PaperBroker.quote skips terminal orders. Keep their identities for ambiguity
+            # checks, but don't replay them at every grid level. Reconciliation still scans all.
+            if paper_pending_only and mode != "live" and order["status"] in TERMINAL and not order["unknown"]:
+                continue
             matches = [r for r in reports if not r.get("tracking_conflict") and report_matches(order, r)]
             ambiguous_owner = len(matches) == 1 and sum(report_matches(o, matches[0]) for o in local) != 1
             observation = (len(reports), len(matches), ambiguous_owner)
@@ -1511,7 +1524,7 @@ class Core:
         watch_symbols.update(paper_symbols)
         for mode in ("paper", "live"):
             if any(o["owner"] == f"{mode}:{self.owner}" for o in self.store.pending()):
-                self.sync_reports(f"{mode}:{self.owner}", mode)
+                self.sync_reports(f"{mode}:{self.owner}", mode, paper_pending_only=mode == "paper")
         for symbol in watch_symbols:
             if self.shutdown_requested.is_set():
                 return
@@ -1529,6 +1542,7 @@ class Core:
                     if s["params"]["symbol"] == symbol:
                         self.quote_warning(s["id"], "行情暫不可用；保持監控，等待來源恢復")
                 continue
+            paper_completed = ()
             try:
                 max_age = min(
                     (
@@ -1540,9 +1554,9 @@ class Core:
                 )
                 if symbol in paper_symbols and self.calendar.is_open(utcnow()) and quote.fresh(utcnow(), max_age):
                     book_owner = f"paper:{self.owner}"
-                    self.paper(book_owner).quote(symbol, quote.price)
+                    paper_completed = self.paper(book_owner).quote(symbol, quote.price)
                     self.save_book(book_owner)
-                    self.sync_reports(book_owner, "paper")
+                    self.sync_reports(book_owner, "paper", paper_pending_only=True)
             except AuditUnavailable:
                 for s in active:
                     if s["params"]["symbol"] == symbol and s["mode"] == "paper" and self.store.pending(s["id"]):
@@ -1555,7 +1569,7 @@ class Core:
                 if s["params"]["symbol"] != symbol or self.store.strategy(s["id"])["status"] != "active":
                     continue
                 try:
-                    self.on_quote(s["id"], s["revision"], quote)
+                    self.on_quote(s["id"], s["revision"], quote, paper_completed=paper_completed)
                 except AuditUnavailable:
                     # Keep monitoring when no intent exists; uncertain effects retain custody.
                     if self.store.pending(s["id"]):

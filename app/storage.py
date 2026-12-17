@@ -253,7 +253,10 @@ class Store:
             raise ValueError("歷史頁碼不符，請回到最新一頁")
         args = [sid]
         if kind == "fills":
-            sql = "SELECT f.rowid AS history_cursor,f.*,o.settlement_currency FROM fills f JOIN orders o ON o.id=f.order_id WHERE f.strategy_id=?"
+            sql = (
+                "SELECT f.rowid AS history_cursor,f.*,o.price AS limit_price,o.settlement_currency "
+                "FROM fills f JOIN orders o ON o.id=f.order_id WHERE f.strategy_id=?"
+            )
             cursor = "f.rowid"
         else:
             sql = f"SELECT rowid AS history_cursor,* FROM {kind} WHERE " + ("(strategy_id=? OR strategy_id IS NULL)" if kind == "events" else "strategy_id=?")
