@@ -124,8 +124,34 @@ function initReplay() {
   const play = select('#toggle-play');
   const back = select('#back');
   const forward = select('#forward');
+  const meter = select('.replay-meter');
+  const track = select('.replay-track', meter);
+  const status = select('#replay-status');
+  const time = select('#replay-time');
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const cues = steps.map((_, i) => i === 0 ? 0 : 2300 + (i - 1) * 4400);
+  const duration = cues[cues.length - 1];
   let index = 0;
-  let timer;
+  let elapsed = 0;
+  let startedAt = null;
+  let frame;
+
+  function paintMeter() {
+    const reduced = reducedMotion.matches;
+    const position = reduced && elapsed < duration ? Math.floor(elapsed / 500) * 500 : elapsed;
+    track.style.setProperty('--played', position / duration * 100 + '%');
+    const percent = String(Math.floor(elapsed / duration * 100));
+    if (track.getAttribute('aria-valuenow') !== percent) track.setAttribute('aria-valuenow', percent);
+    let label;
+    if (elapsed === duration) label = '共 ' + steps.length + ' 步';
+    else if (!elapsed && startedAt === null) label = '全程 ' + duration / 1000 + ' 秒';
+    else {
+      const left = cues[index + 1] - elapsed;
+      const seconds = reduced ? Math.ceil(left / 1000) : (Math.ceil(left / 100) / 10).toFixed(1);
+      label = '下一步倒數 ' + seconds + ' 秒';
+    }
+    if (time.textContent !== label) time.textContent = label;
+  }
 
   function render() {
     const {sample, quantity, anchor, text} = steps[index];
@@ -133,8 +159,7 @@ function initReplay() {
     // 600 × 200 viewBox; the reference quote of USD 100 is at y=60.
     const left = x / 6;
     const last = index === steps.length - 1;
-    const playing = timer !== undefined;
-    const replay = last && !playing;
+    const playing = startedAt !== null;
     select('#price').textContent = (100 + (60 - y) / 40).toFixed(2);
     select('#quantity').textContent = quantity;
     select('#anchor').textContent = anchor;
@@ -147,30 +172,53 @@ function initReplay() {
     jumps.forEach((btn, i) => btn.setAttribute('aria-pressed', String(i === index)));
     back.disabled = index === 0;
     forward.disabled = last;
-    select('span', play).textContent = playing ? '暫停試跑' : replay ? '再跑一次' : index ? '繼續試跑' : '開始試跑';
-    select('use', play).setAttribute('href', playing ? '#pause' : replay ? '#icon-replay' : '#play');
+    select('span', play).textContent = playing ? '暫停試跑' : last ? '再跑一次' : elapsed ? '繼續試跑' : '開始試跑';
+    select('use', play).setAttribute('href', playing ? '#pause' : last ? '#icon-replay' : '#play');
+    const state = playing ? '播放中' : last ? '已完成' : elapsed ? '已暫停' : '共 ' + steps.length + ' 步';
+    if (status.textContent !== state) status.textContent = state;
+    meter.classList.toggle('playing', playing);
+    paintMeter();
   }
 
+  // Both the countdown and the price changes use the same playback position.
+  function advance() {
+    elapsed = Math.min(duration, performance.now() - startedAt);
+    if (elapsed < cues[index + 1]) return false;
+    while (index < steps.length - 1 && elapsed >= cues[index + 1]) index++;
+    if (elapsed === duration) startedAt = null;
+    return true;
+  }
+  function update() {
+    if (advance()) render();
+    else paintMeter();
+    if (startedAt !== null) frame = requestAnimationFrame(update);
+  }
   function pause() {
-    clearTimeout(timer);
-    timer = undefined;
+    if (startedAt === null) return;
+    cancelAnimationFrame(frame);
+    advance();
+    startedAt = null;
+    render();
   }
   function jump(i) {
-    pause();
+    cancelAnimationFrame(frame);
+    startedAt = null;
     index = i;
+    elapsed = cues[i];
     render();
   }
-  function playNext() {
-    pause();
-    if (index < steps.length - 1) {
-      timer = setTimeout(() => {
-        index++;
-        playNext();
-      }, index ? 4400 : 2300);
+  function start(restart = false) {
+    cancelAnimationFrame(frame);
+    if (restart || elapsed === duration) {
+      index = 0;
+      elapsed = 0;
     }
+    startedAt = performance.now() - elapsed;
     render();
+    frame = requestAnimationFrame(update);
   }
-  stepsNav.hidden = select('.demo-controls').hidden = false;
+  stepsNav.hidden = select('.demo-controls').hidden = meter.hidden = false;
+  render();
   jumps.forEach((b, i) => b.addEventListener('click', () => jump(i)));
   stepsNav.addEventListener('keydown', event => {
     if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(event.key)) return;
@@ -182,23 +230,21 @@ function initReplay() {
   back.addEventListener('click', () => jump(index - 1));
   forward.addEventListener('click', () => jump(index + 1));
   play.addEventListener('click', () => {
-    if (timer !== undefined) return jump(index);
-    if (index === steps.length - 1) index = 0;
-    playNext();
+    if (startedAt !== null) pause();
+    else start();
   });
   select('#try-it').addEventListener('click', event => {
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    index = 0;
-    playNext();
+    start(true);
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && timer !== undefined) jump(index);
+    if (document.hidden) pause();
   });
   if ('IntersectionObserver' in window) {
     let entered = false;
     new IntersectionObserver(entries => {
       const visible = entries[entries.length - 1].intersectionRatio >= 0.15;
-      if (entered && !visible && timer !== undefined) jump(index);
+      if (entered && !visible) pause();
       entered = visible;
     }, {threshold: 0.15}).observe(select('.plot'));
   }

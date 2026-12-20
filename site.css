@@ -128,7 +128,13 @@ nav a:hover, nav a[aria-current] { color: var(--signal) }
 .demo-copy > p:not(.note) { margin: 22px 0 0; max-width: 22em }
 .demo-controls { margin: 32px 0 0; display: flex; gap: 12px; align-items: center }
 .demo-controls .btn { min-width: 158px; margin-right: 8px }
-.demo-copy .note { font-size: 14px; color: #636363; margin-top: 18px }
+.replay-meter { display: grid; grid-template-columns: 3.4em minmax(0,1fr) 8em; align-items: center; gap: 10px; width: min(100%,286px); margin-top: 17px; color: #555; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap }
+#replay-status { color: var(--ink); font-weight: 600 }
+#replay-time { text-align: right }
+.replay-track { position: relative; height: 3px; background: #d7d7d4 }
+.replay-track span { position: absolute; inset: 0 auto 0 0; width: var(--played,0%); background: #dd5000 }
+.playing .replay-track span::after { content: ""; position: absolute; right: 0; top: 50%; transform: translate(50%,-50%); width: 7px; height: 7px; border-radius: 50%; background: inherit }
+.demo-copy .note { font-size: 14px; color: #636363; margin-top: 10px }
 .readout { display: flex; align-items: center; justify-content: space-between; font-variant-numeric: tabular-nums }
 .readout span { color: #6b6b6b; display: block; font-size: 14px; font-weight: 500; letter-spacing: .03em }
 .readout b { font-size: clamp(30px,2.8vw,46px); font-weight: 570; letter-spacing: -.03em; line-height: 1.42 }
@@ -306,6 +312,7 @@ footer { background: #0a0a0a; border-top: 1px solid #343434 }
   .demo h2 { font-size: clamp(1.85rem,3.7vw,2.4rem) }
   .demo-controls { gap: 9px }
   .demo-controls .btn { min-width: 137px; margin-right: 0 }
+  .replay-meter { width: min(100%,243px); gap: 8px; font-size: 12px }
   .stepbar button { font-size: 13px }
   .showcase { margin-top: 45px; grid-template-columns: 1fr; gap: 30px }
   .tour.enhanced .feature-list { display: grid; grid-template-columns: repeat(3,1fr); border-top: 0; grid-template-rows: auto auto; row-gap: 16px }
@@ -361,6 +368,7 @@ footer { background: #0a0a0a; border-top: 1px solid #343434 }
   .demo-copy .note { font-size: 13px; margin-top: 10px }
   .demo-controls { gap: 10px; margin-top: 18px }
   .demo-controls .btn { margin-right: auto; min-width: 154px }
+  .replay-meter { width: 100%; margin-top: 13px; font-size: 13px }
   .plot { border-top: 1px solid #ccc; padding-top: 18px; margin-top: 21px }
   .readout span, .readout small { font-size: 12px }
   .readout b { font-size: clamp(25px,6.5vw,35px) }

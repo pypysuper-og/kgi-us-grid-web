@@ -62,7 +62,7 @@
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Windows 10 / 11 x64",
         "softwareVersion": "0.1.21",
-        "downloadUrl": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64.zip",
+        "downloadUrl": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r2.zip",
         "installUrl": "https://pypysuper-og.github.io/kgi-us-grid-web/#start",
         "releaseNotes": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.21",
         "license": "https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE",
@@ -115,7 +115,7 @@
             "name": "沒有券商帳戶，可以先試用嗎？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "可以。安裝後按「展示放映」就能看完整操作，或在「新增網格」選「離線展示」，用自己輸入的價格演練。兩種方式都不用登入券商，也不會送出真實委託。首次安裝需要網路。"
+              "text": "可以。首次安裝需要網路。開啟工作台後，按「展示放映」看完整操作，或在「新增網格」選「離線展示」，自己輸入價格試跑。兩種方式都免登入。"
             },
             "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#offline-demo"
           },
@@ -130,10 +130,10 @@
           },
           {
             "@type": "Question",
-            "name": "接上 SuperPy 行情就會送出實單嗎？",
+            "name": "接上 SuperPy 後，行情模擬和正式交易有什麼不同？",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "不會。「行情模擬」透過 SuperPy 取得行情，委託與成交由工作台在本機模擬。要送出實單，還須選擇正式交易、登入選帳、確認實單、查核委託與部位，再啟動策略。每次重啟程式，實單預設停用。"
+              "text": "兩種模式都透過 SuperPy 接收美股行情。「行情模擬」由工作台在本機撮合。「正式交易」可透過美股複委託送出實單。登入並選定帳戶後，須確認啟用實單、查核委託與部位，再啟動策略。每次重啟程式，實單預設停用。"
             },
             "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#superpy-api"
           },
@@ -238,7 +238,7 @@
             </div>
           </div>
           <div class="actions">
-            <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
+            <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r2.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
             <a class="btn secondary" href="#drive" id="try-it"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"/></svg>試跑網格</a>
           </div>
           <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span><a href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.21">v0.1.21</a><span aria-hidden="true">·</span><a href="https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE">MIT 開源</a></p>
@@ -270,7 +270,12 @@
             <button type="button" class="round prev" id="back" aria-label="上一步" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
             <button type="button" class="round next" id="forward" aria-label="下一步"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
           </div>
-          <p class="note">虛構標的 DEMO-01 · 本頁不會送單</p>
+          <div class="replay-meter" hidden>
+            <span id="replay-status" role="status"></span>
+            <div class="replay-track" role="progressbar" aria-label="網格試跑進度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+            <span id="replay-time" aria-hidden="true"></span>
+          </div>
+          <p class="note">虛構標的 DEMO-01 · 模擬資料</p>
         </div>
         <div class="plot" id="replay">
           <div class="readout" aria-live="polite" aria-atomic="true">
@@ -369,7 +374,7 @@
     <section id="modes" class="modes light" aria-labelledby="modes-title">
       <div class="shell">
         <h2 id="modes-title">從離線練習到美股複委託</h2>
-        <p class="lead">美股網格工作台是 Windows 上的開源範例程式。你可以自行輸入價格，也能透過 SuperPy API 接收美股行情。即使接上行情，仍可把委託留在本機模擬。</p>
+        <p class="lead">美股網格工作台是 Windows 上的開源範例程式。你可以自己輸入價格練習，也能透過 SuperPy API 接收美股行情，選擇在本機模擬撮合，或透過美股複委託進行正式交易。</p>
         <table>
           <caption class="sr">美股網格工作台三種模式的行情來源、委託處理與登入需求</caption>
           <thead><tr><th scope="col">使用模式</th><th scope="col">價格來源</th><th scope="col">委託處理</th><th scope="col">券商登入</th></tr></thead>
@@ -396,15 +401,15 @@
           </details>
           <details id="offline-demo">
             <summary>沒有券商帳戶，可以先試用嗎？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
-            <p>可以。安裝後按「展示放映」就能看完整操作，或在「新增網格」選「離線展示」，用自己輸入的價格演練。兩種方式都不用登入券商，也不會送出真實委託。首次安裝需要網路。</p>
+            <p>可以。首次安裝需要網路。開啟工作台後，按「展示放映」看完整操作，或在「新增網格」選「離線展示」，自己輸入價格試跑。兩種方式都免登入。</p>
           </details>
           <details id="us-sub-brokerage">
             <summary>什麼是美股複委託？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
             <p>美股複委託是<a href="https://event.kgi.com.tw/news/event/what-is-sub-brokerage/index.html">透過台灣券商委託買賣美股</a>的方式。這個範例用 Python 串接 SuperPy API，取得美股行情，在正式交易模式下送出委託並接收回報。實際交易前須先開通相關權限。</p>
           </details>
           <details id="superpy-api">
-            <summary>接上 SuperPy 行情就會送出實單嗎？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
-            <p>不會。「行情模擬」透過 SuperPy 取得行情，委託與成交由工作台在本機模擬。要送出實單，還須選擇正式交易、登入選帳、確認實單、查核委託與部位，再啟動策略。每次重啟程式，實單預設停用。</p>
+            <summary>接上 SuperPy 後，行情模擬和正式交易有什麼不同？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>兩種模式都透過 SuperPy 接收美股行情。「行情模擬」由工作台在本機撮合。「正式交易」可透過美股複委託送出實單。登入並選定帳戶後，須確認啟用實單、查核委託與部位，再啟動策略。每次重啟程式，實單預設停用。</p>
           </details>
           <details id="trading-scope">
             <summary>工作台支援哪些美股交易條件？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
@@ -433,7 +438,7 @@
       <div class="shell start-grid">
         <div>
           <h2 id="start-title">第一個網格，<br>從離線開始<span class="period">。</span></h2>
-          <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
+          <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r2.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
           <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span>v0.1.21<span aria-hidden="true">·</span>ZIP</p>
         </div>
         <div class="guide">

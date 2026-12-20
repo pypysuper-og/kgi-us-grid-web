@@ -5,7 +5,7 @@
 ## 試用與操作
 
 - [美股網格工作台](https://pypysuper-og.github.io/kgi-us-grid-web/)：繁體中文產品介紹與下載入口。
-- [網格試跑](https://pypysuper-og.github.io/kgi-us-grid-web/#drive)：使用虛構標的 DEMO-01。以 100 美元起始、每格 2 美元為例，模擬股價跌到 98 美元後再回到 100 美元。網頁只演示委託與成交回報的先後關係，不會送單。
+- [網格試跑](https://pypysuper-og.github.io/kgi-us-grid-web/#drive) 使用虛構標的 DEMO-01 與模擬資料。從 100 美元起跑，每格 2 美元，每筆 10 股。可暫停或逐步查看買賣委託、成交回報、持股與網格基準的變化。
 - [工作台導覽](https://pypysuper-og.github.io/kgi-us-grid-web/#tour)：查看網格預覽、委託與成交、跨日成本的模擬畫面。
 - [30 秒無聲操作示範](https://pypysuper-og.github.io/kgi-us-grid-web/assets/grid-demo.mp4)：在工作台用虛構標的 DEMO-01 依序設定格距與股數，觀察買進和賣出回報。
 - [使用模式比較](https://pypysuper-og.github.io/kgi-us-grid-web/#modes)：離線展示由使用者輸入價格，免登入。行情模擬要登入，取得行情後仍在本機模擬撮合。正式交易另須開通相關權限、選帳、確認啟用實單、查核委託與部位，再啟動策略。
@@ -18,7 +18,7 @@
 - [手動買賣後，怎麼讓網格股數和券商庫存對得上？](https://pypysuper-og.github.io/kgi-us-grid-web/#position-adjustment)
 - [美股網格交易怎麼運作？](https://pypysuper-og.github.io/kgi-us-grid-web/#grid-trading)
 - [美股複委託是什麼？](https://pypysuper-og.github.io/kgi-us-grid-web/#us-sub-brokerage)
-- [接上 SuperPy 行情就會送出實單嗎？](https://pypysuper-og.github.io/kgi-us-grid-web/#superpy-api)
+- [接上 SuperPy 後，行情模擬和正式交易有什麼不同？](https://pypysuper-og.github.io/kgi-us-grid-web/#superpy-api)
 - [停止監控後如何處理既有委託？](https://pypysuper-og.github.io/kgi-us-grid-web/#stopping)
 
 ## 原始碼與使用文件
