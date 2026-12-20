@@ -1,0 +1,30 @@
+# 美股網格工作台 feat. SuperPy
+
+> 美股網格工作台是 Windows 10 / 11 x64 的開源範例程式。使用者能在本機預覽美股網格、模擬買賣、核對委託與成交，並追蹤跨日持股成本。工作台透過 SuperPy API 串接美股行情與美股複委託。
+
+## 試用與操作
+
+- [美股網格工作台](https://pypysuper-og.github.io/kgi-us-grid-web/)：繁體中文產品介紹與下載入口。
+- [網格試跑](https://pypysuper-og.github.io/kgi-us-grid-web/#drive)：使用虛構標的 DEMO-01。以 100 美元起始、每格 2 美元為例，模擬股價跌到 98 美元後再回到 100 美元。網頁只演示委託與成交回報的先後關係，不會送單。
+- [工作台導覽](https://pypysuper-og.github.io/kgi-us-grid-web/#tour)：查看網格預覽、委託與成交、跨日成本的模擬畫面。
+- [30 秒無聲操作示範](https://pypysuper-og.github.io/kgi-us-grid-web/assets/grid-demo.mp4)：在工作台用虛構標的 DEMO-01 依序設定格距與股數，觀察買進和賣出回報。
+- [使用模式比較](https://pypysuper-og.github.io/kgi-us-grid-web/#modes)：離線展示由使用者輸入價格，免登入。行情模擬要登入，取得行情後仍在本機模擬撮合。正式交易另須開通相關權限、選帳、確認啟用實單、查核委託與部位，再啟動策略。
+- [常見問題](https://pypysuper-og.github.io/kgi-us-grid-web/#faq)：格距與委託、SuperPy 串接、帳本與停止監控。
+- [下載與第一次使用](https://pypysuper-og.github.io/kgi-us-grid-web/#start)：完整解壓縮 Windows 執行包後，雙擊 start.vbs。首次啟動需要網路。可先用「展示放映」觀看操作，或新增「離線展示」策略自行練習。
+
+## 常見問題
+
+- [電腦時間不準，會影響美股網格判斷嗎？](https://pypysuper-og.github.io/kgi-us-grid-web/#market-clock)
+- [手動買賣後，怎麼讓網格股數和券商庫存對得上？](https://pypysuper-og.github.io/kgi-us-grid-web/#position-adjustment)
+- [美股網格交易怎麼運作？](https://pypysuper-og.github.io/kgi-us-grid-web/#grid-trading)
+- [美股複委託是什麼？](https://pypysuper-og.github.io/kgi-us-grid-web/#us-sub-brokerage)
+- [接上 SuperPy 行情就會送出實單嗎？](https://pypysuper-og.github.io/kgi-us-grid-web/#superpy-api)
+- [停止監控後如何處理既有委託？](https://pypysuper-og.github.io/kgi-us-grid-web/#stopping)
+
+## 原始碼與使用文件
+
+- [美股網格工作台原始碼與 README](https://github.com/pypysuper-og/kgi-us-grid-web#readme)：MIT 授權的 Python 範例與完整操作說明。
+- [GitHub Releases](https://github.com/pypysuper-og/kgi-us-grid-web/releases)：Windows 執行包、檔案校驗值與各版更新紀錄。
+- [SuperPy 前置設定](https://superpy.kgieworld.com.tw/kgipythonapi/guide/tw/prefix)：API 申請與憑證準備方式。
+
+模擬結果不代表實際成交或未來績效。

@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>美股網格工作台｜用 SuperPy 串接美股複委託的開源範例</title>
+  <meta name="description" content="美股網格工作台是 Windows 開源範例程式。先用模擬價格試跑網格，再透過 SuperPy 串接美股行情與美股複委託，逐筆核對委託、成交和跨日持股成本。">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
+  <meta name="theme-color" content="#050505">
+  <link rel="alternate" href="llms.txt" type="text/plain" title="美股網格工作台文字版簡介">
+  <link rel="canonical" href="https://pypysuper-og.github.io/kgi-us-grid-web/">
+  <link rel="icon" href="assets/symbol.svg" type="image/svg+xml">
+  <link rel="preload" as="image" type="image/webp" href="assets/bull.webp" fetchpriority="high">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:url" content="https://pypysuper-og.github.io/kgi-us-grid-web/">
+  <meta property="og:site_name" content="美股網格工作台">
+  <meta property="og:title" content="美股網格工作台 feat. SuperPy｜先試跑，再上場">
+  <meta property="og:description" content="美股網格工作台是 Windows 開源範例程式。先用模擬價格試跑網格，再透過 SuperPy 串接美股行情與美股複委託，逐筆核對委託、成交和跨日持股成本。">
+  <meta property="og:image" content="https://pypysuper-og.github.io/kgi-us-grid-web/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="美股網格工作台 feat. SuperPy，黑鈦公牛與橘色格線">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="美股網格工作台 feat. SuperPy">
+  <meta name="twitter:description" content="美股網格工作台是 Windows 開源範例程式。先用模擬價格試跑網格，再透過 SuperPy 串接美股行情與美股複委託，逐筆核對委託、成交和跨日持股成本。">
+  <meta name="twitter:image" content="https://pypysuper-og.github.io/kgi-us-grid-web/assets/share.jpg">
+  <meta name="twitter:image:alt" content="美股網格工作台形象圖，黑鈦公牛與橘色格線">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebPage",
+        "@id": "https://pypysuper-og.github.io/kgi-us-grid-web/#page",
+        "url": "https://pypysuper-og.github.io/kgi-us-grid-web/",
+        "inLanguage": "zh-Hant-TW",
+        "name": "美股網格工作台｜用 SuperPy 串接美股複委託的開源範例",
+        "description": "美股網格工作台是 Windows 開源範例程式。先用模擬價格試跑網格，再透過 SuperPy 串接美股行情與美股複委託，逐筆核對委託、成交和跨日持股成本。",
+        "mainEntity": {
+          "@id": "https://pypysuper-og.github.io/kgi-us-grid-web/#software"
+        },
+        "image": "https://pypysuper-og.github.io/kgi-us-grid-web/assets/share.jpg",
+        "hasPart": {
+          "@id": "https://pypysuper-og.github.io/kgi-us-grid-web/#faq"
+        },
+        "relatedLink": [
+          "https://github.com/pypysuper-og/kgi-us-grid-web#readme",
+          "https://superpy.kgieworld.com.tw/kgipythonapi/guide/tw/prefix"
+        ]
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://pypysuper-og.github.io/kgi-us-grid-web/#software",
+        "name": "美股網格工作台",
+        "alternateName": "US Grid Workbench",
+        "url": "https://pypysuper-og.github.io/kgi-us-grid-web/",
+        "description": "美股網格工作台是 Windows 開源範例程式。先用模擬價格試跑網格，再透過 SuperPy 串接美股行情與美股複委託，逐筆核對委託、成交和跨日持股成本。",
+        "image": "https://pypysuper-og.github.io/kgi-us-grid-web/assets/share.jpg",
+        "screenshot": "https://pypysuper-og.github.io/kgi-us-grid-web/assets/fill.webp",
+        "inLanguage": "zh-Hant-TW",
+        "applicationCategory": "FinanceApplication",
+        "operatingSystem": "Windows 10 / 11 x64",
+        "softwareVersion": "0.1.21",
+        "downloadUrl": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21.zip",
+        "installUrl": "https://pypysuper-og.github.io/kgi-us-grid-web/#start",
+        "releaseNotes": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.21",
+        "license": "https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE",
+        "featureList": [
+          "離線展示",
+          "行情模擬",
+          "SuperPy 美股複委託串接",
+          "網格預覽",
+          "委託與成交查核",
+          "跨日持股成本"
+        ]
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://pypysuper-og.github.io/kgi-us-grid-web/#source",
+        "name": "美股網格工作台原始碼",
+        "codeRepository": "https://github.com/pypysuper-og/kgi-us-grid-web",
+        "programmingLanguage": "Python",
+        "targetProduct": {
+          "@id": "https://pypysuper-og.github.io/kgi-us-grid-web/#software"
+        },
+        "license": "https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE"
+      },
+      {
+        "@type": "FAQPage",
+        "@id": "https://pypysuper-og.github.io/kgi-us-grid-web/#faq",
+        "inLanguage": "zh-Hant-TW",
+        "name": "美股網格工作台常見問題",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "美股網格交易怎麼運作？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "把一段價格區間切成等距的格線，事先設定每筆交易的股數。以起始價 100 美元、每格 2 美元為例，空手時先等 98 美元的買點。這筆買單全數成交後，網格基準移到 98 美元，下一格買點在 96 美元，賣點在 100 美元。價格觸及格線不保證成交。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#grid-trading"
+          },
+          {
+            "@type": "Question",
+            "name": "設了 50 格，就會一次送出 50 筆委託嗎？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不會。把 4 到 5 美元切成 50 格，格距是 0.02 美元，共有 51 個參考價位。每個策略同一時間最多只有一筆尚未結束的網格委託。工作台還會檢查交易方向、部位和預算。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#grid-orders"
+          },
+          {
+            "@type": "Question",
+            "name": "沒有券商帳戶，可以先試用嗎？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "可以。安裝後按「展示放映」就能看完整操作，或在「新增網格」選「離線展示」，用自己輸入的價格演練。兩種方式都不用登入券商，也不會送出真實委託。首次安裝需要網路。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#offline-demo"
+          },
+          {
+            "@type": "Question",
+            "name": "什麼是美股複委託？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "美股複委託是透過台灣券商委託買賣美股的方式。這個範例用 Python 串接 SuperPy API，取得美股行情，在正式交易模式下送出委託並接收回報。實際交易前須先開通相關權限。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#us-sub-brokerage"
+          },
+          {
+            "@type": "Question",
+            "name": "接上 SuperPy 行情就會送出實單嗎？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "不會。「行情模擬」透過 SuperPy 取得行情，委託與成交由工作台在本機模擬。要送出實單，還須選擇正式交易、登入選帳、確認實單、查核委託與部位，再啟動策略。每次重啟程式，實單預設停用。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#superpy-api"
+          },
+          {
+            "@type": "Question",
+            "name": "工作台支援哪些美股交易條件？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "目前支援正常交易時段的美股多頭現股，按整股數量交易，商品價格須至少為 1 美元。實際可交易的商品、可用額度與成交結果，仍以券商回報為準。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#trading-scope"
+          },
+          {
+            "@type": "Question",
+            "name": "停止監控，原本的委託會怎樣？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "關閉瀏覽器分頁後，工作台仍可能在背景運作。停止監控時可選擇保留委託或嘗試撤單，既有持股不會自動賣出。請確認券商的撤單回報，離開時使用工作台的「結束程式」。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#stopping"
+          },
+          {
+            "@type": "Question",
+            "name": "電腦時間不準，會影響美股網格判斷嗎？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "會。工作台要靠時間判斷行情是否過期、是否在美股正常交易時段。登入後，行情模擬和正式交易共用自動校時，可在「帳戶與連線」查看狀態。校時只在程式內生效，不會更改 Windows 時鐘。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#market-clock"
+          },
+          {
+            "@type": "Question",
+            "name": "手動買賣後，怎麼讓網格股數和券商庫存對得上？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "先暫停策略，核對委託與庫存。想保留成交價和費用時，選「補登買賣明細」。若只需減少分配給網格的股數，選「只調整股數」。兩種操作都只更新本機帳本，不會代為下單，完成後策略仍維持暫停。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#position-adjustment"
+          },
+          {
+            "@type": "Question",
+            "name": "換日後，持股成本和紀錄還在嗎？",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "工作台把策略、委託與成交保存在電腦的本機帳本，跨日按美元移動加權平均計算持股成本。未知的期初成本會標示為未知。更新程式前，可先用「備份帳本」保存完整紀錄。"
+            },
+            "url": "https://pypysuper-og.github.io/kgi-us-grid-web/#cost-basis"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">跳至主要內容</a>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3.5 15.5V21h17v-5.5"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 3.5 20 12 6 20.5Z" stroke-linejoin="round"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16" stroke-width="3.5"/></symbol>
+    <symbol id="icon-replay" viewBox="0 0 24 24"><path d="M3 3v7h7M3 10a9 9 0 1 1 1.7 8"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M3 12h18"/><path d="M12 3v18"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+    <symbol id="windows" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M2 2h9v9H2zM13 2h9v9h-9zM2 13h9v9H2zM13 13h9v9h-9z"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .3a12 12 0 0 0-3.8 23.38c.6.11.82-.26.82-.58v-2.23c-3.34.73-4.04-1.41-4.04-1.41-.54-1.39-1.33-1.76-1.33-1.76-1.09-.75.09-.73.09-.73 1.2.09 1.83 1.24 1.83 1.24 1.07 1.84 2.81 1.31 3.49 1 .11-.78.42-1.31.76-1.61-2.66-.3-5.46-1.33-5.46-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.12-3.17 0 0 1-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.28-1.55 3.29-1.23 3.29-1.23.66 1.65.25 2.87.12 3.17a4.62 4.62 0 0 1 1.24 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.23v3.28c0 .32.22.69.83.58A12 12 0 0 0 12 .3Z"/></symbol>
+  </svg>
+  <header class="mast">
+    <div class="shell bar">
+      <a href="#top" class="brand" aria-label="美股網格工作台 feat. SuperPy，回到頁首"><img src="assets/symbol.svg" width="42" height="38" alt=""><span>美股網格工作台</span><em lang="en">feat. SuperPy</em></a>
+      <nav id="nav" aria-label="頁面導覽">
+        <a href="#drive">網格試跑</a><a href="#tour">工作台導覽</a><a href="#modes">使用模式</a><a href="#faq">常見問題</a>
+      </nav>
+      <a class="git" href="https://github.com/pypysuper-og/kgi-us-grid-web"><svg class="icon" aria-hidden="true" focusable="false"><use href="#github"/></svg><span>GitHub</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
+      <button type="button" class="menu" aria-expanded="false" aria-controls="nav" aria-label="展開導覽選單" hidden><span></span><span></span></button>
+    </div>
+  </header>
+  <main id="main">
+    <section aria-label="美股網格工作台特色" class="campaign" aria-roledescription="輪播">
+      <div class="gallery" aria-hidden="true">
+        <img class="active" src="assets/bull.webp" width="1774" height="887" fetchpriority="high" alt="">
+        <img src="assets/spacing.webp" width="1774" height="887" loading="lazy" fetchpriority="low" alt="">
+        <img src="assets/market.webp" width="1774" height="887" loading="lazy" fetchpriority="low" alt="">
+      </div>
+      <div class="shell stage">
+        <div class="campaign-copy">
+          <div class="story" aria-live="polite" aria-atomic="true">
+            <div data-story>
+              <h1>美股網格，<br>先試跑再上場<span class="period">。</span></h1>
+              <p>不用等開盤，先用自訂價格練習網格買賣。<br>熟悉後，再透過 SuperPy 串接美股複委託。</p>
+            </div>
+            <div data-story hidden>
+              <h2>格距多寬，<br>由你決定<span class="period">。</span></h2>
+              <p>輸入上下界和格數，預覽每一格的買賣點。<br>核對規劃金額，常用設定還能存成範本。</p>
+            </div>
+            <div data-story hidden>
+              <h2>美股收盤後，<br>逐筆核對成交<span class="period">。</span></h2>
+              <p>回看送單當下的行情，核對委託與成交。<br>本機帳本留好紀錄，隔天接著看持股成本。</p>
+            </div>
+          </div>
+          <div class="actions">
+            <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
+            <a class="btn secondary" href="#drive" id="try-it"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"/></svg>試跑網格</a>
+          </div>
+          <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span><a href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.21">v0.1.21</a><span aria-hidden="true">·</span><a href="https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE">MIT 開源</a></p>
+        </div>
+        <div class="slider" hidden>
+          <div class="position" role="group" aria-label="選擇特色">
+            <span id="slide-index" aria-hidden="true">01</span>
+            <div class="segments">
+              <button type="button" aria-pressed="true" aria-label="第 1 張，網格試跑"></button>
+              <button type="button" aria-pressed="false" aria-label="第 2 張，格距設定"></button>
+              <button type="button" aria-pressed="false" aria-label="第 3 張，跨日帳本"></button>
+            </div>
+            <span aria-hidden="true">03</span>
+          </div>
+          <div class="arrows">
+            <button class="round prev" type="button" aria-label="上一張"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
+            <button class="round next" type="button" aria-label="下一張"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="drive" class="drive light" aria-labelledby="drive-title">
+      <div class="shell demo">
+        <div class="demo-copy">
+          <h2 id="drive-title">買進之後，<br>下一格在哪裡？</h2>
+          <p>把 94 到 106 美元分成 6 格。從 100 美元開始，每格差 2 美元，每筆買賣 10 股。</p>
+          <div class="demo-controls" hidden>
+            <button type="button" class="btn dark" id="toggle-play"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"/></svg><span>開始試跑</span></button>
+            <button type="button" class="round prev" id="back" aria-label="上一步" disabled><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
+            <button type="button" class="round next" id="forward" aria-label="下一步"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
+          </div>
+          <p class="note">虛構標的 DEMO-01 · 本頁不會送單</p>
+        </div>
+        <div class="plot" id="replay">
+          <div class="readout" aria-live="polite" aria-atomic="true">
+            <div><span>最新行情</span><b id="price">100.00</b><small>USD</small></div>
+            <div><span>持股</span><b id="quantity">0</b><small>股</small></div>
+            <div><span>網格基準</span><b id="anchor">100</b><small>USD</small></div>
+          </div>
+          <div class="chart" aria-hidden="true">
+            <div class="chart-lines">
+              <span style="--line:10%">101</span><span style="--line:30%">100</span>
+              <span style="--line:50%">99</span><span style="--line:70%">98</span><span style="--line:90%">97</span>
+            </div>
+            <div class="trace">
+              <svg viewBox="0 0 600 200" preserveAspectRatio="none" focusable="false">
+                <polyline class="forecast" points="0,60 75,84 150,108 225,140 300,144 375,112 450,80 525,60 600,56"/>
+                <polyline id="progress" points="0,60 75,84 150,108 225,140 300,144 375,112 450,80 525,60 600,56"/>
+              </svg>
+              <span class="point buy">買進委託</span><span class="point sell">賣出委託</span>
+              <span id="tick"></span>
+            </div>
+          </div>
+          <div class="stepbar" hidden aria-label="選擇試跑步驟" role="group">
+            <button type="button" aria-pressed="true">起點</button>
+            <button type="button" aria-pressed="false">買進委託</button>
+            <button type="button" aria-pressed="false">買進成交</button>
+            <button type="button" aria-pressed="false">賣出委託</button>
+            <button type="button" aria-pressed="false">賣出成交</button>
+          </div>
+          <p id="event" aria-live="polite" aria-atomic="true">起始價 100 美元。跌一格到 98 美元時，才會觸發第一筆買進委託。</p>
+          <noscript><p>模擬買進 10 股全數成交後，基準移到 98 美元。價格回到 100 美元時觸發賣單，收到全部成交回報後持股歸零。</p></noscript>
+        </div>
+      </div>
+    </section>
+    <section class="tour" id="tour" aria-labelledby="tour-title">
+      <div class="shell">
+        <div class="tour-head">
+          <h2 id="tour-title">規劃、成交、成本，<br>一眼對得上。</h2>
+          <a class="film-link" href="assets/grid-demo.mp4"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"/></svg>看 30 秒操作示範</a>
+        </div>
+        <div class="showcase">
+          <div class="feature-list">
+            <div class="feature selected">
+              <h3><button type="button" aria-pressed="true" aria-controls="screen-image" data-src="setup" data-caption="預覽 DEMO-01 虛構標的的格距、股數與規劃金額">預覽網格<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
+              <p>填入價格範圍、格數和每筆股數，儲存前先看買賣點與規劃金額。未完成的設定可以留在草稿，常用組合則能存成範本。</p>
+            </div>
+            <div class="feature">
+              <h3><button type="button" aria-pressed="false" aria-controls="screen-image" data-src="fill" data-caption="DEMO-01 買進 10 股後的持股、成交金額與下一格買賣價">追蹤委託與成交<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
+              <p>送出委託後，分開看「在途委託」和「已確認持股」。想知道為什麼送單，到「委託」頁打開「送單依據」，就能核對當時的行情與預算。</p>
+            </div>
+            <div class="feature">
+              <h3><button type="button" aria-pressed="false" aria-controls="screen-image" data-src="ledger" data-caption="DEMO-01 成本損益頁的持股、移動平均成本與成交時間狀態">追蹤跨日成本<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
+              <p>本機帳本保留委託與成交紀錄，以美元計價，用移動加權平均法追蹤持股成本。隔天打開工作台，就能接著查同一組策略。</p>
+            </div>
+          </div>
+          <figure>
+            <a id="screen-link" href="assets/setup.webp" aria-label="放大工作台畫面">
+              <img id="screen-image" src="assets/setup.webp" width="1800" height="1085" loading="lazy" decoding="async" alt="美股網格工作台模擬畫面，預覽 DEMO-01 虛構標的的格距、股數與規劃金額">
+            </a>
+            <figcaption>工作台畫面 · DEMO-01 為虛構標的
+              <a href="assets/setup.webp" class="enlarge"><svg class="icon" aria-hidden="true" focusable="false"><use href="#expand"/></svg>放大畫面</a>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+      <dialog id="film" aria-labelledby="film-title">
+        <div class="viewer-top">
+          <p id="film-title">美股網格工作台 · 30 秒操作示範</p>
+          <button class="round close" type="button" aria-label="關閉操作示範" autofocus><svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></button>
+        </div>
+        <video controls playsinline preload="none" width="1920" height="1080" aria-label="用虛構標的 DEMO-01 演練一輪美股網格買賣" aria-describedby="film-text">
+          <a href="assets/grid-demo.mp4">開啟 MP4 影片</a>
+        </video>
+        <div class="film-meta">
+          <details id="film-transcript">
+            <summary>影片文字說明<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p id="film-text">這段無聲短片使用虛構標的 DEMO-01 與模擬資料。先將 94 到 106 美元分成 6 格，起始價 100 美元，每筆 10 股。價格跌至 98 美元時觸發買單，等到全部成交，持股才從 0 股變成 10 股。價格回到 100 美元時觸發賣單，等到全部成交，持股才歸零。想自己試試，可從「新增網格」選「離線展示」。</p>
+          </details>
+          <a href="assets/grid-demo.mp4">開啟 MP4<svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
+        </div>
+      </dialog>
+      <dialog id="viewer" aria-labelledby="viewer-title">
+        <div class="viewer-top">
+          <p id="viewer-title"></p>
+          <button class="round close" type="button" aria-label="關閉放大畫面" autofocus><svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></button>
+        </div>
+        <div class="photo-scroll" tabindex="0" role="region" aria-label="工作台畫面，可用方向鍵捲動"><img src="assets/setup.webp" loading="lazy" alt="DEMO-01 虛構標的的網格預覽" width="1800" height="1085"></div>
+        <button class="zoom" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#expand"/></svg><span>原始尺寸</span></button>
+      </dialog>
+    </section>
+    <section id="modes" class="modes light" aria-labelledby="modes-title">
+      <div class="shell">
+        <h2 id="modes-title">從離線練習到美股複委託</h2>
+        <p class="lead">美股網格工作台是 Windows 上的開源範例程式。你可以自行輸入價格，也能透過 SuperPy API 接收美股行情。即使接上行情，仍可把委託留在本機模擬。</p>
+        <table>
+          <caption class="sr">美股網格工作台三種模式的行情來源、委託處理與登入需求</caption>
+          <thead><tr><th scope="col">使用模式</th><th scope="col">價格來源</th><th scope="col">委託處理</th><th scope="col">券商登入</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">離線展示</th><td data-title="價格來源">自行輸入價格</td><td data-title="委託處理">本機模擬撮合</td><td data-title="券商登入">免登入</td></tr>
+            <tr><th scope="row">行情模擬</th><td data-title="價格來源">SuperPy 美股行情</td><td data-title="委託處理">本機模擬撮合</td><td data-title="券商登入">須登入</td></tr>
+            <tr><th scope="row">正式交易</th><td data-title="價格來源">SuperPy 美股行情</td><td data-title="委託處理">美股複委託實單</td><td data-title="券商登入">須登入、選帳並確認啟用實單</td></tr>
+          </tbody>
+        </table>
+        <p class="requirements">正式交易前須完成 API 與複委託資格申請，備妥 CA 憑證和相關元件。<a class="text-link" href="https://superpy.kgieworld.com.tw/kgipythonapi/guide/tw/prefix">查看 SuperPy 前置設定<svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a></p>
+      </div>
+    </section>
+    <section class="faq light" id="faq" aria-labelledby="faq-title">
+      <div class="shell faq-grid">
+        <h2 id="faq-title">常見問題</h2>
+        <div>
+          <details id="grid-trading">
+            <summary>美股網格交易怎麼運作？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>把一段價格區間切成等距的格線，事先設定每筆交易的股數。以起始價 100 美元、每格 2 美元為例，空手時先等 98 美元的買點。這筆買單全數成交後，網格基準移到 98 美元，下一格買點在 96 美元，賣點在 100 美元。價格觸及格線不保證成交。</p>
+          </details>
+          <details id="grid-orders">
+            <summary>設了 50 格，就會一次送出 50 筆委託嗎？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>不會。把 4 到 5 美元切成 50 格，格距是 0.02 美元，共有 51 個參考價位。每個策略同一時間最多只有一筆尚未結束的網格委託。工作台還會檢查交易方向、部位和預算。</p>
+          </details>
+          <details id="offline-demo">
+            <summary>沒有券商帳戶，可以先試用嗎？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>可以。安裝後按「展示放映」就能看完整操作，或在「新增網格」選「離線展示」，用自己輸入的價格演練。兩種方式都不用登入券商，也不會送出真實委託。首次安裝需要網路。</p>
+          </details>
+          <details id="us-sub-brokerage">
+            <summary>什麼是美股複委託？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>美股複委託是<a href="https://event.kgi.com.tw/news/event/what-is-sub-brokerage/index.html">透過台灣券商委託買賣美股</a>的方式。這個範例用 Python 串接 SuperPy API，取得美股行情，在正式交易模式下送出委託並接收回報。實際交易前須先開通相關權限。</p>
+          </details>
+          <details id="superpy-api">
+            <summary>接上 SuperPy 行情就會送出實單嗎？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>不會。「行情模擬」透過 SuperPy 取得行情，委託與成交由工作台在本機模擬。要送出實單，還須選擇正式交易、登入選帳、確認實單、查核委託與部位，再啟動策略。每次重啟程式，實單預設停用。</p>
+          </details>
+          <details id="trading-scope">
+            <summary>工作台支援哪些美股交易條件？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>目前支援正常交易時段的美股多頭現股，按整股數量交易，商品價格須至少為 1 美元。實際可交易的商品、可用額度與成交結果，仍以券商回報為準。</p>
+          </details>
+          <details id="stopping">
+            <summary>停止監控，原本的委託會怎樣？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>關閉瀏覽器分頁後，工作台仍可能在背景運作。停止監控時可選擇保留委託或嘗試撤單，既有持股不會自動賣出。請確認券商的撤單回報，離開時使用工作台的「結束程式」。</p>
+          </details>
+          <details id="market-clock">
+            <summary>電腦時間不準，會影響美股網格判斷嗎？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>會。工作台要靠時間判斷行情是否過期、是否在美股正常交易時段。登入後，行情模擬和正式交易共用自動校時，可在「帳戶與連線」查看狀態。校時只在程式內生效，不會更改 Windows 時鐘。</p>
+          </details>
+          <details id="position-adjustment">
+            <summary>手動買賣後，怎麼讓網格股數和券商庫存對得上？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>先暫停策略，核對委託與庫存。想保留成交價和費用時，選「補登買賣明細」。若只需減少分配給網格的股數，選「只調整股數」。兩種操作都只更新本機帳本，不會代為下單，完成後策略仍維持暫停。</p>
+          </details>
+          <details id="cost-basis">
+            <summary>換日後，持股成本和紀錄還在嗎？<svg class="icon" aria-hidden="true" focusable="false"><use href="#plus"/></svg></summary>
+            <p>工作台把策略、委託與成交保存在電腦的本機帳本，跨日按美元移動加權平均計算持股成本。未知的期初成本會標示為未知。更新程式前，可先用「備份帳本」保存完整紀錄。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section class="start" id="start" aria-labelledby="start-title">
+      <div class="shell start-grid">
+        <div>
+          <h2 id="start-title">第一個網格，<br>從離線開始<span class="period">。</span></h2>
+          <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
+          <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span>v0.1.21<span aria-hidden="true">·</span>ZIP</p>
+        </div>
+        <div class="guide">
+          <ol>
+            <li><span>下載並完整解壓縮到可寫入的本機資料夾。</span></li>
+            <li><span>雙擊 <code>start.vbs</code> 開啟工作台。首次啟動需要網路，程式會自動準備執行環境。</span></li>
+            <li><span>按「新增網格」選「離線展示」，預覽、儲存並啟動後，從「離線行情」輸入價格。</span></li>
+          </ol>
+          <a class="text-link" href="https://github.com/pypysuper-og/kgi-us-grid-web#readme">完整使用說明<svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
+          <a class="text-link" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases">版本紀錄<svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="shell foot">
+      <a class="brand" href="#top" aria-label="美股網格工作台，回到頁首"><img src="assets/symbol.svg" width="42" height="38" alt=""><span>美股網格工作台</span><em lang="en">feat. SuperPy</em></a>
+      <p>本範例供學習與交流。模擬結果不代表實際成交或未來績效。</p>
+      <a class="top" href="#top">回到頂端<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></a>
+    </div>
+  </footer>
+</body>
+</html>
