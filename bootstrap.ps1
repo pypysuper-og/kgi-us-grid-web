@@ -381,6 +381,16 @@ function Protect-SetupOutput([string]$Text) {
     return $Text.Substring(0, [Math]::Min($Text.Length, 1200))
 }
 
+function Close-GridPreview {
+    if (-not $script:PreviewId) { return }
+    # An early frame is optional. Never wait for it or depend on it for startup.
+    try {
+        $signal = [Threading.EventWaitHandle]::OpenExisting("Local\KGI.USGrid.preview.$script:PreviewId")
+        try { [void]$signal.Set() } finally { $signal.Dispose() }
+    } catch { }
+    $script:PreviewId = $null
+}
+
 function Start-GridProgressHost {
     $script:NativeAttempted = $true
     $bin = Join-Path $PSScriptRoot 'desktop\bin'
@@ -398,6 +408,7 @@ function Start-GridProgressHost {
         $info.CreateNoWindow = $true
         $info.RedirectStandardInput = $true
         $info.RedirectStandardOutput = $true
+        if ($script:PreviewId) { $info.EnvironmentVariables['KGI_GRID_PREVIEW'] = $script:PreviewId }
         $info.StandardOutputEncoding = [Text.Encoding]::UTF8
         $script:NativeProgress = [Diagnostics.Process]::Start($info)
         $script:ProgressWriter = New-Object IO.StreamWriter($script:NativeProgress.StandardInput.BaseStream, (New-Object Text.UTF8Encoding($false)))
@@ -453,6 +464,7 @@ function Update-SetupProgress {
                 Set-SetupProgress $script:ProgressTitle
                 break
             }
+            if ($line -eq '{"event":"loaded"}') { Close-GridPreview }
             if ($line -eq '{"event":"cancel"}' -and $script:SetupCanCancel) { $script:SetupCancelRequested = $true }
             $script:NativeRead = $script:NativeProgress.StandardOutput.ReadLineAsync()
         }
@@ -578,6 +590,11 @@ function Invoke-SetupProcess([string]$File, [string[]]$Arguments, [string]$Log,
 }
 
 function Initialize-SetupProgress([switch]$NoUI, [string]$Runtime = '') {
+    $script:PreviewId = $null
+    if ($env:KGI_GRID_PREVIEW -match '^[a-zA-Z0-9]{8,32}$') {
+        $script:PreviewId = $env:KGI_GRID_PREVIEW
+        $env:KGI_GRID_PREVIEW = $null
+    }
     $script:ProgressRuntime = $Runtime
     $script:NativeAttempted = $false
     $script:NativeProgress = $null
@@ -601,6 +618,7 @@ function Initialize-SetupProgress([switch]$NoUI, [string]$Runtime = '') {
 }
 
 function Close-SetupProgress {
+    Close-GridPreview
     Close-GridProgressHost
     if ($script:SetupForm) {
         $script:SetupForm.Close()
@@ -671,6 +689,7 @@ function Set-SetupProgress([string]$Text, [switch]$NoUI) {
         $script:SetupNote = $note
         $script:SetupForm.Controls.AddRange(@($script:SetupLabel, $script:SetupStatus, $script:SetupOutput, $bar, $cancel, $note))
         $script:SetupForm.Show()
+        Close-GridPreview
     }
     $script:SetupLabel.Text = $Text
     Add-SetupMessage $Text
@@ -885,6 +904,7 @@ function Initialize-GridEnvironment([string]$Runtime = '', [switch]$NoUI, [switc
 }
 
 function Show-SetupFailure([switch]$NoUI) {
+    Close-GridPreview
     $message = "環境準備或啟動未完成（階段：$script:SetupStage）。`n$script:SetupDetail`n可執行 start 重新檢查；需要重裝套件時用 install.vbs -Repair。`n紀錄：$script:SetupLog"
     if ($script:SetupStage -in @('open_existing','environment_lock','runtime_lock','wait_startup','server_startup','desktop_startup')) {
         $message = "$script:SetupDetail`n紀錄：$script:SetupLog"

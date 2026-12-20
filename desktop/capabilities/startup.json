@@ -3,5 +3,5 @@
   "description": "Local startup window control",
   "windows": ["startup"],
   "local": true,
-  "permissions": ["allow-startup-action", "core:window:allow-start-dragging"]
+  "permissions": ["allow-startup-action", "allow-frame-ready", "core:window:allow-start-dragging"]
 }

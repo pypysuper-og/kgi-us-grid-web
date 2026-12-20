@@ -4,12 +4,57 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{OnceLock, mpsc};
 use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+#[cfg(windows)]
+mod preview;
 mod startup;
 
 #[derive(Default)]
 struct CloseState(AtomicBool);
+
+#[derive(Default)]
+struct FirstFrame {
+    ready: OnceLock<mpsc::SyncSender<()>>,
+    shown: AtomicBool,
+}
+
+#[tauri::command]
+fn frame_ready(frame: State<'_, FirstFrame>) {
+    if let Some(sender) = frame.ready.get() { let _ = sender.try_send(()); }
+}
+
+// WebView2 may finish navigating before it has painted any text. Leave the
+// previous surface in place until the first frame, without holding up setup.
+fn present(window: WebviewWindow) {
+    let (sender, receiver) = mpsc::sync_channel(1);
+    if window.state::<FirstFrame>().ready.set(sender).is_err() { return; }
+    let observing = window.eval(r#"(() => {
+        const ready = () => window.__TAURI_INTERNALS__.invoke('frame_ready');
+        if (performance.getEntriesByName('first-contentful-paint').length) return ready();
+        if (!window.PerformanceObserver?.supportedEntryTypes?.includes('paint')) return ready();
+        const observer = new PerformanceObserver(list => {
+            if (list.getEntriesByName('first-contentful-paint').length) {
+                observer.disconnect();
+                ready();
+            }
+        });
+        observer.observe({ type: 'paint', buffered: true });
+    })()"#).is_ok();
+    std::thread::spawn(move || {
+        // A background or older WebView may suppress paint notifications.
+        if observing { let _ = receiver.recv_timeout(std::time::Duration::from_secs(5)); }
+        let view = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            if view.show().is_err() { return; }
+            view.state::<FirstFrame>().shown.store(true, Ordering::Release);
+            #[cfg(windows)]
+            if view.label() == "startup" { preview::dismiss(); }
+            emit(json!({"event":"loaded"}));
+        });
+    });
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -56,6 +101,11 @@ fn loopback_url(value: &str) -> Result<Url, &'static str> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().ok_or("start with start.vbs")?;
+    #[cfg(windows)]
+    if mode == "--startup-preview" {
+        preview::run();
+        return Ok(());
+    }
     if mode == "--startup-progress" {
         return startup::run(args.next().ok_or("missing startup webview directory")?.into());
     }
@@ -68,10 +118,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     tauri::Builder::default()
         .manage(CloseState::default())
-        .invoke_handler(tauri::generate_handler![close_completed_window])
+        .manage(FirstFrame::default())
+        .invoke_handler(tauri::generate_handler![close_completed_window, frame_ready])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("美股網格工作台")
+                .visible(false).background_color(tauri::window::Color(0, 0, 0, 255))
                 .inner_size(1440.0, 900.0).min_inner_size(900.0, 650.0)
                 .data_directory(profile.into()).incognito(true)
                 .zoom_hotkeys_enabled(true).disable_drag_drop_handler()
@@ -89,8 +141,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     NewWindowResponse::Deny
                 })
-                .on_page_load(|_, payload| {
-                    if payload.event() == PageLoadEvent::Finished { emit(json!({"event":"loaded"})); }
+                .on_page_load(move |window, payload| {
+                    if payload.event() == PageLoadEvent::Finished && payload.url().scheme() != "about" {
+                        present(window);
+                    }
                 })
                 .on_download(|webview, event| {
                     match event {

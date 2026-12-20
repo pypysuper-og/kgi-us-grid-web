@@ -3,15 +3,19 @@ use serde_json::{Value, json};
 use std::io::BufRead;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 #[derive(Default)]
-struct Progress(Mutex<Option<Value>>);
+struct Progress {
+    snapshot: Mutex<Option<Value>>,
+    loaded: AtomicBool,
+}
 
 #[tauri::command]
 fn startup_action(window: WebviewWindow, progress: State<'_, Progress>) {
-    let snapshot = progress.0.lock().unwrap().clone();
+    let snapshot = progress.snapshot.lock().unwrap().clone();
     if snapshot.as_ref().is_some_and(|s| s["terminal"] == true) {
         let _ = window.destroy();
     } else if snapshot.as_ref().is_none_or(|s| s["canCancel"] == true) {
@@ -55,10 +59,12 @@ fn round_corners(window: &WebviewWindow) {
 pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
     tauri::Builder::default()
         .manage(Progress::default())
-        .invoke_handler(tauri::generate_handler![startup_action])
+        .manage(super::FirstFrame::default())
+        .invoke_handler(tauri::generate_handler![startup_action, super::frame_ready])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "startup", WebviewUrl::App("index.html".into()))
                 .title("美股網格工作台 · 啟動進度")
+                .visible(false).background_color(tauri::window::Color(16, 23, 38, 255))
                 .decorations(false).shadow(true).maximizable(false)
                 .inner_size(760., 510.).min_inner_size(550., 400.).center()
                 .data_directory(profile).disable_drag_drop_handler()
@@ -67,11 +73,16 @@ pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                     && matches!(url.path(), "/" | "/index.html"))
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_page_load(|w, payload| {
-                    if payload.event() == PageLoadEvent::Finished {
-                        if let Some(snapshot) = w.state::<Progress>().0.lock().unwrap().as_ref() {
+                    if payload.event() == PageLoadEvent::Finished && payload.url().scheme() != "about" {
+                        let progress = w.state::<Progress>();
+                        let current = progress.snapshot.lock().unwrap();
+                        if let Some(snapshot) = current.as_ref() {
                             paint(&w, snapshot);
                         }
-                        super::emit(json!({"event":"loaded"}));
+                        progress.loaded.store(true, Ordering::Release);
+                        drop(current);
+                        drop(progress);
+                        super::present(w);
                     }
                 }).build()?;
             #[cfg(windows)]
@@ -79,7 +90,7 @@ pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             let view = window.clone();
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    if !view.state::<Progress>().0.lock().unwrap().as_ref().is_some_and(|s| s["terminal"] == true) {
+                    if !view.state::<Progress>().snapshot.lock().unwrap().as_ref().is_some_and(|s| s["terminal"] == true) {
                         api.prevent_close();
                         let _ = view.eval("window.gridStartupVisible?.(false)");
                         let _ = view.hide();
@@ -88,7 +99,9 @@ pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
             });
             std::thread::spawn(move || {
                 for line in std::io::stdin().lock().lines().map_while(Result::ok) {
+                    let progress = window.state::<Progress>();
                     if line == "\"activate\"" {
+                        if !window.state::<super::FirstFrame>().shown.load(Ordering::Acquire) { continue; }
                         let _ = window.show();
                         let _ = window.unminimize();
                         let _ = window.set_focus();
@@ -98,18 +111,17 @@ pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                     let Ok(update) = serde_json::from_str::<Update>(&line) else { continue };
                     let snapshot = json!({"phase":update.phase,"message":update.message,"detail":update.detail,
                         "elapsed":update.elapsed,"canCancel":update.can_cancel,"terminal":update.terminal});
-                    let progress = window.state::<Progress>();
-                    let mut current = progress.0.lock().unwrap();
+                    let mut current = progress.snapshot.lock().unwrap();
                     *current = Some(snapshot.clone());
-                    paint(&window, &snapshot);
+                    if progress.loaded.load(Ordering::Acquire) { paint(&window, &snapshot); }
                     drop(current);
-                    if update.terminal {
+                    if update.terminal && window.state::<super::FirstFrame>().shown.load(Ordering::Acquire) {
                         let _ = window.show();
                         let _ = window.unminimize();
                         let _ = window.set_focus();
                     }
                 }
-                let terminal = window.state::<Progress>().0.lock().unwrap().as_ref().is_some_and(|s| s["terminal"] == true);
+                let terminal = window.state::<Progress>().snapshot.lock().unwrap().as_ref().is_some_and(|s| s["terminal"] == true);
                 if !terminal { let _ = window.destroy(); }
             });
             Ok(())

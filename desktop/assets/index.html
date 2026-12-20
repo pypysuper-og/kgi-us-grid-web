@@ -33,10 +33,19 @@ body[data-phase="environment"] .plate:last-child::after{transform:translate(-105
 .track{padding:21px clamp(22px,5vw,46px) 24px;border-top:1px solid var(--line)}
 h2{font-size:12px;letter-spacing:.12em;color:var(--muted);font-weight:550;margin:0 0 12px}
 ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
-li{display:flex;align-items:center;gap:8px;position:relative;padding-top:10px;border-top:3px solid #334059;font-size:14px;color:var(--muted);white-space:nowrap}
+li{display:flex;align-items:center;gap:8px;position:relative;padding-top:13px;font-size:14px;color:var(--muted);white-space:nowrap;overflow:hidden}
+li::before,li::after{content:"";position:absolute;inset:0 0 auto;height:3px;background:#334059}
+li::after{display:none}
 li b{font:11px/1 Consolas,monospace;color:#a5b2cc}
-li[data-state="active"]{border-color:var(--accent);color:#f3f3ff;font-weight:650}li[data-state="active"] b{color:var(--accent)}
-li[data-state="complete"]{border-color:#72a6aa;color:#c7dce0}li[data-state="complete"] b{color:#9ad6cc}
+li[data-state="active"]{color:#f3f3ff;font-weight:650}li[data-state="active"] b{color:var(--accent)}
+li[data-state="active"]::before{background:#6577ae}
+li[data-state="active"]::after{display:block;background:linear-gradient(90deg,transparent 0%,#92adf5 30%,#f0ffff 53%,#b4e6fa 62%,transparent 84%);animation:sweep 1.55s linear infinite}
+@keyframes sweep{from{transform:translateX(-84%)}to{transform:translateX(100%)}}
+li[data-state="complete"]{color:#d3efef}li[data-state="complete"] b{color:var(--lit)}
+li[data-state="complete"]::before{background:#9edfd8}
+body[data-phase="failed"] li[data-state="active"]::before{background:#ecb090}
+body[data-terminal] li::after{display:none}
+body[data-paused] li::after{animation-play-state:paused}
 footer{position:relative;border-top:1px solid var(--line);background:#0c1422;padding-block:12px}
 button{font:inherit;cursor:pointer;min-height:40px;border-radius:7px;transition:background-color .15s,color .15s}
 button:focus-visible{outline:2px solid #d8dcff;outline-offset:3px}
@@ -48,7 +57,7 @@ button:focus-visible{outline:2px solid #d8dcff;outline-offset:3px}
 body[data-phase="failed"],body[data-phase="wait"]{--accent:#f0c395;--lit:#f2c6a2}
 @media(max-width:610px){.brand{gap:9px}.clock{gap:6px}.copy{width:70%}.art{right:1%;width:27%}.plates{transform:scale(.73)}li{font-size:13px;gap:5px}}
 @media(max-height:450px){header{padding-block:12px}.hero{min-height:155px}.track{padding-block:12px 14px}footer{padding-block:8px}.copy{padding-block:13px}}
-@media(prefers-reduced-motion:reduce){*,*::after{transition:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::after{transition:none!important}li[data-state="active"]::after{animation:none;background:var(--accent)}}
 </style>
 </head>
 <body data-phase="probe">
@@ -74,6 +83,7 @@ body[data-phase="failed"],body[data-phase="wait"]{--accent:#f0c395;--lit:#f2c6a2
   }
   function schedule() {
     clearInterval(timer); paintClock();
+    document.body.toggleAttribute('data-paused',!nativeVisible || document.hidden);
     if (nativeVisible && !document.hidden && !terminal) timer = setInterval(paintClock,1000);
   }
   window.gridStartupVisible = visible => { nativeVisible = visible; schedule(); };
@@ -87,6 +97,7 @@ body[data-phase="failed"],body[data-phase="wait"]{--accent:#f0c395;--lit:#f2c6a2
     if (!Object.prototype.hasOwnProperty.call(titles,phase)) return;
     if (phases.includes(phase)) index = phases.indexOf(phase);
     terminal = Boolean(update.terminal);
+    document.body.toggleAttribute('data-terminal',terminal);
     seconds = Math.max(0,Math.floor(elapsed || 0)); tick = performance.now();
     document.body.dataset.phase = phase;
     byId('stage').textContent = phase === 'failed' ? '需要確認' : phase === 'wait' ? '等待中' : phase === 'done' ? '安裝完成' : '啟動準備';

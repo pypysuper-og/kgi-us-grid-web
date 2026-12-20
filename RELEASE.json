@@ -1,7 +1,7 @@
 {
   "name": "kgi-us-grid-web",
   "version": "0.1.21",
-  "content_fingerprint": "2660b8da0fef244cf2b3d600b58f53b28152a3ba79a69b34113e951f0854b4f2",
+  "content_fingerprint": "ae733b06fc0b0b8eb293da154bd2a5f249269476a61fb06cad4945fa6a955ab7",
   "type": "source",
   "sdk": "2.1.2",
   "python": "3.12-x64",

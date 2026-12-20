@@ -66,6 +66,7 @@ def build(bin_dir=None):
     shutil.copy2(candidate, destination)
     receipt = {
         "artifact_sha256": hashlib.sha256(destination.read_bytes()).hexdigest(), "startup_protocol": 1,
+        "startup_preview": True,
         "source_inputs": source_inputs(), "command": command,
         "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip(),
         "build_path_remapping": "Project, user home and Rust stores use logical roots",

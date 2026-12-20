@@ -9,7 +9,7 @@
     {
       "file": "bootstrap.ps1",
       "kind": "SCRIPT_HOST",
-      "sha256": "f36485c3706cb74c978222c2e77d5c1614545e84068503a65a86850c66a6c7e6",
+      "sha256": "858826e50b2595731034f5c383db9470266654f076648c3ab9d5f8b84bf5b382",
       "signature_status": "NOT_INSPECTED_IN_MANIFEST"
     },
     {
@@ -33,7 +33,7 @@
     {
       "file": "start.vbs",
       "kind": "SCRIPT_HOST",
-      "sha256": "10b9fb3bcc049dbdd355cd4ee6f138c9466b0c9dde51069759fa3133898e0e57",
+      "sha256": "86c1ad0c564c1c5daa86ef19678267b393a3e1ee6bdb398c9fd60f28bbdb762c",
       "signature_status": "NOT_INSPECTED_IN_MANIFEST"
     },
     {
