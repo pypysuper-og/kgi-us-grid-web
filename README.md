@@ -10,7 +10,7 @@
 
 ## 三步開始
 
-1. [下載範例程式](https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r3.zip)，解壓到可寫入的本機資料夾。
+1. [下載範例程式](https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r4.zip)，解壓到可寫入的本機資料夾。
 2. 雙擊 **`start.vbs`**。缺少環境時自動準備 uv、Python 3.12 x64 與鎖定套件；完整時直接啟動。
 3. 桌面工作台開啟後，按「新增網格」選 **離線展示**，預覽、儲存並啟動策略，再用「離線行情」演練。
 

@@ -13,6 +13,18 @@ struct Progress {
     loaded: AtomicBool,
 }
 
+fn hide_progress(window: &WebviewWindow) {
+    let _ = window.eval("window.gridStartupVisible?.(false)");
+    let _ = window.hide();
+    // The first Windows frame may have been shown directly, without changing
+    // the window manager's cached visibility flag.
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+        unsafe { ShowWindow(hwnd.0, SW_HIDE); }
+    }
+}
+
 #[tauri::command]
 fn startup_action(window: WebviewWindow, progress: State<'_, Progress>) {
     let snapshot = progress.snapshot.lock().unwrap().clone();
@@ -21,8 +33,7 @@ fn startup_action(window: WebviewWindow, progress: State<'_, Progress>) {
     } else if snapshot.as_ref().is_none_or(|s| s["canCancel"] == true) {
         super::emit(json!({"event":"cancel"}));
     } else {
-        let _ = window.eval("window.gridStartupVisible?.(false)");
-        let _ = window.hide();
+        hide_progress(&window);
     }
 }
 
@@ -64,7 +75,7 @@ pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "startup", WebviewUrl::App("index.html".into()))
                 .title("美股網格工作台 · 啟動進度")
-                .visible(false).background_color(tauri::window::Color(16, 23, 38, 255))
+                .visible(false).focused(false).background_color(tauri::window::Color(16, 23, 38, 255))
                 .decorations(false).shadow(true).maximizable(false)
                 .inner_size(760., 510.).min_inner_size(550., 400.).center()
                 .data_directory(profile).disable_drag_drop_handler()
@@ -92,8 +103,7 @@ pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     if !view.state::<Progress>().snapshot.lock().unwrap().as_ref().is_some_and(|s| s["terminal"] == true) {
                         api.prevent_close();
-                        let _ = view.eval("window.gridStartupVisible?.(false)");
-                        let _ = view.hide();
+                        hide_progress(&view);
                     }
                 }
             });
@@ -115,10 +125,10 @@ pub(super) fn run(profile: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
                     *current = Some(snapshot.clone());
                     if progress.loaded.load(Ordering::Acquire) { paint(&window, &snapshot); }
                     drop(current);
-                    if update.terminal && window.state::<super::FirstFrame>().shown.load(Ordering::Acquire) {
+                    if update.terminal && window.state::<super::FirstFrame>().shown.load(Ordering::Acquire)
+                        && !window.is_visible().unwrap_or(true) {
                         let _ = window.show();
-                        let _ = window.unminimize();
-                        let _ = window.set_focus();
+                        let _ = window.eval("window.gridStartupVisible?.(true)");
                     }
                 }
                 let terminal = window.state::<Progress>().snapshot.lock().unwrap().as_ref().is_some_and(|s| s["terminal"] == true);

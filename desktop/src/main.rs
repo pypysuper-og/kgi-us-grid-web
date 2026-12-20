@@ -47,7 +47,11 @@ fn present(window: WebviewWindow) {
         if observing { let _ = receiver.recv_timeout(std::time::Duration::from_secs(5)); }
         let view = window.clone();
         let _ = window.run_on_main_thread(move || {
-            if view.show().is_err() { return; }
+            #[cfg(windows)]
+            let presented = view.label() == "startup" && preview::show_progress(&view);
+            #[cfg(not(windows))]
+            let presented = false;
+            if !presented && view.show().is_err() { return; }
             view.state::<FirstFrame>().shown.store(true, Ordering::Release);
             #[cfg(windows)]
             if view.label() == "startup" { preview::dismiss(); }

@@ -161,6 +161,43 @@ fn event_name() -> Option<Vec<u16>> {
     )
 }
 
+// Place the first frame without taking keyboard focus. Windows can leave a
+// background process below the foreground app even when it requests HWND_TOP.
+// Change bands while hidden and reveal it as an ordinary window in one turn.
+unsafe fn show_first(hwnd: HWND) -> bool {
+    const FLAGS: u32 = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
+    unsafe {
+        if SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, FLAGS) != 0 {
+            if SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, FLAGS | SWP_SHOWWINDOW) != 0 {
+                return true;
+            }
+            // Keep the ordinary fallback out of the topmost band, too.
+            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, FLAGS);
+        }
+        SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, FLAGS | SWP_SHOWWINDOW) != 0
+    }
+}
+
+pub(super) fn show_progress(window: &tauri::WebviewWindow) -> bool {
+    let Ok(handle) = window.hwnd() else { return false };
+    unsafe {
+        // The preview's current position already reflects any window the
+        // user brought forward while WebView2 loaded. Replace only our own
+        // preview, then let dismiss() remove it after the first paint.
+        if let Some(name) = event_name() {
+            let preview = FindWindowW(name.as_ptr(), null());
+            if !preview.is_null() && IsWindowVisible(preview) != 0
+                && GetWindowLongW(preview, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST == 0
+                && SetWindowPos(handle.0, preview, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW) != 0
+            {
+                return true;
+            }
+        }
+        show_first(handle.0)
+    }
+}
+
 // PowerShell may be busy extracting packages. Hand off directly when the
 // first progress frame appears, even if the launcher isn't reading its pipe.
 pub(super) fn dismiss() {
@@ -187,7 +224,7 @@ pub(super) fn run() {
         let class = WNDCLASSW {
             hInstance: GetModuleHandleW(null()),
             lpfnWndProc: Some(procedure),
-            lpszClassName: w!("USGridStartupPreview"),
+            lpszClassName: name.as_ptr(),
             hCursor: LoadCursorW(null_mut(), IDC_ARROW),
             ..Default::default()
         };
@@ -218,7 +255,9 @@ pub(super) fn run() {
                 if animate != 0 {
                     let _ = ANIMATION.set(start);
                 }
-                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                if !show_first(hwnd) {
+                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                }
                 UpdateWindow(hwnd);
                 let mut msg = MSG::default();
                 'display: while start.elapsed() < LIFETIME {
