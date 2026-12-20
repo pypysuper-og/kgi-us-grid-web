@@ -39,6 +39,8 @@ ACTIONS = {
     "unarchive",
     "inventory_handoff",
     "inventory_handoff_status",
+    "position_adjustment",
+    "position_adjustment_status",
     "strategy_export",
     "strategy_import",
     "history",
@@ -229,7 +231,7 @@ def create_app(path=None, service_factory=Service):
     @app.get("/api/session")
     def session():
         return {
-            "token": token, "instance": instance, "version": "0.1.20",
+            "token": token, "instance": instance, "version": "0.1.21",
             "force_shutdown_supported": app.state.force_shutdown_callback is not None,
         }
 
@@ -240,7 +242,7 @@ def create_app(path=None, service_factory=Service):
             "product": "kgi-us-grid-web",
             "protocol": 1,
             "instance": instance,
-            "version": "0.1.20",
+            "version": "0.1.21",
             "pid": os.getpid(),
             "runtime_id": runtime_identity(directory),
             "ready": service.thread.is_alive() and not service.stop_event.is_set() and service.error is None,
@@ -434,6 +436,11 @@ def create_app(path=None, service_factory=Service):
                     "記錄時間",
                     "時間品質",
                     "來源時間",
+                    "補登來源",
+                    "補登成交價 USD",
+                    "補登費用 USD",
+                    "外部單號",
+                    "入帳時間",
                 ],
                 [
                     "name",
@@ -446,6 +453,11 @@ def create_app(path=None, service_factory=Service):
                     "time",
                     "time_quality",
                     "source_time",
+                    "origin",
+                    "manual_price",
+                    "manual_fee",
+                    "reference",
+                    "received_at",
                 ],
                 report["fill_details"],
             ),

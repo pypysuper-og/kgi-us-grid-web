@@ -50,6 +50,7 @@ function renderAttention(){
 const draftBanner=el("section",undefined,"draft-resume");draftBanner.id="draft-resume";draftBanner.hidden=true;document.querySelector(".metrics").before(draftBanner);
 let draftFingerprint="";
 function renderWorkbenchUX(){
+ if(typeof renderPositionAdjustmentState==="function")renderPositionAdjustmentState();
  if(typeof renderInventoryHandoffState==="function")renderInventoryHandoffState();if(typeof renderTransferState==="function")renderTransferState();
  renderAttention();const drafts=state.drafts||[],fingerprint=JSON.stringify(drafts);
  if(draftFingerprint===fingerprint)return;draftFingerprint=fingerprint;draftBanner.hidden=!drafts.length;draftBanner.replaceChildren();if(!drafts.length)return;

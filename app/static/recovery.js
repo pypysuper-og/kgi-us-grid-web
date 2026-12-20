@@ -53,6 +53,8 @@ function updateRecoveryConfirmation(){
  const deferred=controls.filter(control=>control.value==="").length;
  $("recovery-selection-note").textContent=recoveryPlan?(waiting?`還有 ${waiting} 筆委託，請選擇券商單或保留待處理。`:deferred?`已保留 ${deferred} 筆待處理，對應策略會保持暫停。`:""):"";
  $("recovery-confirm").disabled=recoveryBusy||!recoveryPlan||waiting>0;
+ for(const button of $("recovery-body").querySelectorAll("[data-adjustment-start]"))
+  button.disabled=recoveryBusy||recoveryApplying||!recoveryPlan;
 }
 function recoveryInventory(group){
  const section=el("section",undefined,"recovery-card recovery-inventory");
@@ -72,6 +74,21 @@ function recoveryInventory(group){
  section.append(table(["持股歸屬","股數"],rows));
  if(held==null)section.append(el("p","券商庫存待確認，請重新查核。","help"));
  else if(held===allocated&&!group.pending)section.append(el("p","庫存核對一致","help"));
+ else if(!group.pending&&state.position_adjustment_supported&&recoveryContext.ids.length===1){
+  const context=recoveryContext,id=context.ids[0];
+  const target=state.strategies.find(s=>s.id===id);
+  if(target?.mode==="live"&&target.status==="paused"&&target.params.symbol===group.symbol){
+   const adjust=button("部位調整",()=>safe(async()=>{
+    if(recoveryBusy||recoveryApplying||!recoveryPlan||recoveryContext!==context)return;
+    const [s]=await recoveryResultTargets([id],context);
+    if(recoveryBusy||recoveryApplying||!recoveryPlan||recoveryContext!==context||!$("recovery-dialog").open)return;
+    recoveryPlan=null;recoveryIntent=null;cancelStartFlow();$("recovery-dialog").close();
+    openPositionAdjustment(s);
+   },"recovery-error"));
+   adjust.dataset.adjustmentStart=id;
+   section.append(el("p","手動賣出後可直接減少策略股數。需要計入成本或損益時，可補登買賣明細。","help"),adjust);
+  }
+ }
  return section;
 }
 async function loadRecovery(){
@@ -168,7 +185,13 @@ function showRecoveryResult(result,context,updateError=""){
     if(settings){selected=s.id;render();await openStrategy(s);if($("strategy-dialog").open){const field=fieldInput("end_date");field.scrollIntoView({block:"center"});field.focus({preventScroll:true});}}
     else{$("recovery-result-dialog").close();await openRecovery([s.id],context.start);}
    })));
-   if(/分配後持股超過券商持股/.test(row.message))actions.append(button("交接既有部位",()=>recoveryResultAction(async()=>{const [s]=await recoveryResultTargets([row.id],context);openInventoryHandoff(null,s);})));card.append(actions);
+   if(/分配後持股超過券商持股/.test(row.message)){
+    if(state.position_adjustment_supported)actions.append(button("部位調整",()=>recoveryResultAction(async()=>{
+     const [s]=await recoveryResultTargets([row.id],context);openPositionAdjustment(s);
+    })));
+    actions.append(button("交接既有部位",()=>recoveryResultAction(async()=>{const [s]=await recoveryResultTargets([row.id],context);openInventoryHandoff(null,s);})));
+   }
+   card.append(actions);
   }
   if(row.status==="reconciled"&&!context.start){
    const actions=el("div",undefined,"recovery-result-actions");

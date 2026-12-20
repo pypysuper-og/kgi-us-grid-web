@@ -6,9 +6,50 @@ import re
 import time
 import uuid
 
-from .models import TERMINAL, decimal, utcnow
-from .recovery import digest, normalized
+from .models import TERMINAL, decimal
+from .recovery import digest, normalized, report_identity, side
 from .storage import encode
+
+
+def checked_holdings(core, symbol):
+    """Keep an omitted symbol distinct from an explicit zero position."""
+    positions = core.broker.positions()
+    if any(not row.get("symbol") or "Qty" not in row for row in positions):
+        raise ValueError("券商持股缺少商品或股數，請重新查核")
+    held = core.broker.holdings(symbol, positions)
+    return held, any(row["symbol"] == symbol for row in positions)
+
+
+def checked_live_inventory(core, symbol, orders):
+    """Read-only evidence shared by handoffs and external fill postings."""
+    held, listed = checked_holdings(core, symbol)
+    reports, snapshot = checked_order_reports(core, symbol, orders)
+    return held, reports, {**snapshot, "position_listed": listed}
+
+
+def checked_order_reports(core, symbol, orders):
+    snapshot = core.recovery.report_snapshot({symbol})
+    reports, completed_orgs = [], set()
+    for report in snapshot["reports"]:
+        data = normalized(report, snapshot["executions"], core.broker.report_timezone)
+        if data["status"] not in TERMINAL:
+            raise ValueError("券商同商品仍有在途／未知委託，請先查核並處理")
+        if data["broker_org"]:
+            completed_orgs.add(data["broker_org"])
+        local = [o for o in orders if o["broker_org"] and o["broker_org"] == data["broker_org"]]
+        for order in local:
+            if order["filled"] != data["filled"] or decimal(order["filled_value"]) != decimal(data["filled_value"]):
+                raise ValueError("券商成交與本地帳本已變更，請先對帳再處理部位")
+        reports.append({"org": data["broker_org"], "id": data["broker_id"], "status": data["status"],
+                        "identity": report_identity(report),
+                        "filled": data["filled"], "value": data["filled_value"], "side": side(report["BuySell"]),
+                        "time": data["time"], "currency": report["settle_currency"], "local": bool(local)})
+    for cached in core.broker.reports():
+        if cached["symbol"] != symbol:
+            continue
+        if cached.get("tracking_conflict") or cached["status"] not in TERMINAL and cached["broker_org"] not in completed_orgs:
+            raise ValueError("同商品委託快取尚待查核，不能交接或調整")
+    return sorted(reports, key=digest), snapshot
 
 
 class InventoryHandoff:
@@ -64,7 +105,9 @@ class InventoryHandoff:
         ledger = c.store.rows("SELECT * FROM ledger_entries WHERE strategy_id IN (?,?) ORDER BY id", (source_id, target_id))
         if existing:
             pristine = not any(o["strategy_id"] == target_id for o in orders) and not any(
-                r["strategy_id"] == target_id and r["kind"] in {"inventory_handoff", "inventory_handoff_ref"} for r in ledger
+                r["strategy_id"] == target_id and r["kind"] in {
+                    "inventory_handoff", "inventory_handoff_ref", "position_adjustment", "inventory_reduction"
+                } for r in ledger
             )
             if not pristine or existing != quantity or tp.initial_inventory != existing:
                 raise ValueError("接管策略已有其他部位或交易；目前僅支援空策略或同股數的重複期初登記")
@@ -98,37 +141,18 @@ class InventoryHandoff:
                 raise ValueError("模擬帳本同商品仍有在途委託，請先停止並撤單")
             view.update(broker_quantity=held, reference_label="模擬帳本持股",
                         reference_after=held - (view["target"]["quantity"] if replace_duplicate else 0),
-                        checked_at=utcnow().isoformat(), can_apply=True, blocker="")
+                        checked_at=c.market_reading(view["mode"])[0].isoformat(), can_apply=True, blocker="")
             if held != view["allocated_before"]:
                 view.update(can_apply=False, blocker="模擬帳本與策略總分配不一致，請先核對庫存")
             elif view["has_duplicate"] and not replace_duplicate:
                 view.update(can_apply=False, blocker="接管策略已登記同股數；若為同一批部位，請明確勾選更正重複登記後重新查核")
             return digest(local), digest(book), view
-        positions = c.broker.positions()  # A failure is unknown, never zero.
-        held = c.broker.holdings(view["symbol"], positions)
-        snapshot = c.recovery.report_snapshot({view["symbol"]})
-        reports, completed_orgs = [], set()
-        for report in snapshot["reports"]:
-            data = normalized(report, snapshot["executions"], c.broker.report_timezone)
-            if data["status"] not in TERMINAL:
-                raise ValueError("券商同商品仍有在途／未知委託，請先查核並處理")
-            completed_orgs.add(data["broker_org"])
-            for order in local["orders"]:
-                if order["broker_org"] and order["broker_org"] == data["broker_org"]:
-                    if order["filled"] != data["filled"] or decimal(order["filled_value"]) != decimal(data["filled_value"]):
-                        raise ValueError("券商成交與本地帳本已變更，請先對帳再交接")
-            reports.append({"org": data["broker_org"], "id": data["broker_id"], "status": data["status"],
-                            "filled": data["filled"], "value": data["filled_value"]})
-        for cached in c.broker.reports():
-            if cached["symbol"] != view["symbol"]:
-                continue
-            if cached.get("tracking_conflict") or cached["status"] not in TERMINAL and cached["broker_org"] not in completed_orgs:
-                raise ValueError("同商品委託快取尚待查核，不能交接")
+        held, reports, _ = checked_live_inventory(c, view["symbol"], local["orders"])
         fresh, _ = self.local(source_id, target_id, replace_duplicate)
         if digest(local) != digest(fresh):
             raise ValueError("查核期間帳戶或本地部位已變更，請重新預覽")
         view.update(broker_quantity=held, reference_label="券商持股", reference_after=held,
-                    checked_at=utcnow().isoformat(), can_apply=True, blocker="")
+                    checked_at=c.market_reading(view["mode"])[0].isoformat(), can_apply=True, blocker="")
         if view["has_duplicate"] and not replace_duplicate:
             view.update(can_apply=False, blocker="接管策略已登記同股數；若為同一批部位，請明確勾選更正重複登記後重新查核")
         elif view["allocated_after"] > held:
@@ -163,12 +187,13 @@ class InventoryHandoff:
         if not view["can_apply"]:
             raise ValueError(view["blocker"])
         c.audit.require_writable()
+        completed, clock = c.store.ledger_time(view["mode"])
         receipt = {**view, "operation_id": operation_id, "version": version, "applied": True,
-                   "completed_at": utcnow().isoformat(), "already_applied": False}
+                   "completed_at": completed, "already_applied": False}
         data = {"operation_id": operation_id, "target_id": target_id, "source_name": view["source"]["name"],
                 "owner": view["strategy_owner"], "mode": view["mode"], "quantity": view["source"]["quantity"],
                 "duplicate_replaced": replace_duplicate, "discarded_quantity": view["target"]["quantity"] if replace_duplicate else 0,
-                "source_cost_at_confirmation": view["source"]["cost"], "receipt": receipt}
+                "source_cost_at_confirmation": view["source"]["cost"], "receipt": receipt, **clock}
         with c.store.transaction():
             final, _ = self.local(source_id, target_id, replace_duplicate)
             if digest(final) != local_hash:
@@ -185,7 +210,7 @@ class InventoryHandoff:
                                (source_id, "inventory_handoff", encode(data), receipt["completed_at"]))
             c.store.db.execute("INSERT INTO ledger_entries(strategy_id,kind,data,time) VALUES(?,?,?,?)",
                                (target_id, "inventory_handoff_ref", encode({"operation_id": operation_id, "source_id": source_id,
-                                "duplicate_replaced": replace_duplicate}), receipt["completed_at"]))
+                                "duplicate_replaced": replace_duplicate, **clock}), receipt["completed_at"]))
             c.store.db.execute("UPDATE strategies SET reconciled=0,reason='部位已交接，請重新查核後啟動' WHERE id IN (?,?)", (source_id, target_id))
             c.store.event("inventory_handoff", f"已將 {view['source']['quantity']} 股交給 {view['target']['name']}，原歷史保留", source_id)
             c.store.event("inventory_handoff", f"承接 {view['source']['name']} 的 {view['source']['quantity']} 股與原成本；保持暫停", target_id)

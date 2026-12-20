@@ -8,23 +8,65 @@ from .models import ZERO, ET, decimal
 from datetime import datetime
 
 
+def manual_fills(row, data):
+    """Project external executions without inventing grid orders or broker identities."""
+    for index, trade in enumerate(data["trades"]):
+        yield {
+            "id": f"manual:{data['operation_id']}:{index}",
+            "strategy_id": row["strategy_id"],
+            "order_id": None,
+            "side": trade["side"],
+            "quantity": trade["quantity"],
+            "value": str(decimal(trade["price"]) * trade["quantity"]),
+            "settlement_currency": trade["settlement_currency"],
+            "time": trade["time"],
+            "time_quality": "source",
+            "source_time": trade["time"],
+            "received_at": row["time"],
+            "origin": "手動補登",
+            "manual_price": trade["price"],
+            "manual_fee": trade["fee"],
+            "reference": trade["reference"],
+        }
+
+
 def project(strategies, fills, ledger, day=None):
     fees = {}
     opening_costs = {}
     entries = []
-    for row in ledger:
+    manual = []
+    # Inventory changes apply to all shares already booked at confirmation, even
+    # when UTC repeats or moves back. Between those boundaries a manual entry
+    # can still precede a grid execution. Legacy rows retain their prior order.
+    phases = defaultdict(int)
+    postings = {}
+    for seq, row in enumerate(ledger, 1):
         data = json.loads(row["data"])
+        sid = row["strategy_id"]
         if row["kind"] == "fee":
             fees[data["order_id"]] = data
         elif row["kind"] == "opening_cost":
             opening_costs[row["strategy_id"]] = data["cost"]
-        elif row["kind"] in {"opening", "inventory_handoff", "simulation_exit"}:
+        elif row["kind"] == "fill_receipt":
+            postings[data["fill_id"]] = (phases[sid], seq)
+        elif row["kind"] == "position_adjustment":
+            for trade in manual_fills(row, data):
+                postings[trade["id"]] = (phases[sid], seq)
+                manual.append(trade)
+        elif row["kind"] in {"opening", "inventory_handoff", "simulation_exit", "inventory_reduction"}:
+            phase = 0
+            if data.get("book_order"):
+                phase = 2 * seq
+                phases[sid] = phase + 1
+                if row["kind"] == "inventory_handoff":
+                    phases[data["target_id"]] = phase + 1
             entries.append(
                 {
                     **data,
+                    "_phase": phase,
                     "strategy_id": row["strategy_id"],
                     "time": row["time"],
-                    "side": {"opening": "opening", "inventory_handoff": "handoff", "simulation_exit": "simulation_exit"}[row["kind"]],
+                    "side": "handoff" if row["kind"] == "inventory_handoff" else row["kind"],
                     "order_id": None,
                 }
             )
@@ -35,17 +77,36 @@ def project(strategies, fills, ledger, day=None):
         fee = fees.get(fill["order_id"])
         allocated = (decimal(fee["amount"]) * fill["quantity"] / totals[fill["order_id"]]) if fee else ZERO
         entries.append({**fill, "fee": allocated, "fee_known": fee is not None})
+    # A late entry has its own execution time. Its audit receipt stays at posting time.
+    for fill in manual:
+        entries.append({**fill, "received_at": fill["time"], "fee": decimal(fill["manual_fee"] or 0),
+                        "fee_known": fill["manual_fee"] is not None})
+    if manual:
+        fills = [*fills, *manual]
+        fills.sort(key=lambda f: (datetime.fromisoformat(f["time"]), f.get("received_at", "")))
     provisional = {f["strategy_id"] for f in fills if f.get("time_quality", "source") != "source"}
-    # A strategy with unzoned fills uses receipt order consistently; never mix guessed
-    # source dates with receipt dates and accidentally place a sell before its buy.
-    entries.sort(
-        key=lambda x: (
-            datetime.fromisoformat(
-                x.get("received_at", x["time"]) if x["strategy_id"] in provisional else x["time"]
-            ),
-            x.get("received_at", ""),
-        )
-    )
+    # A provisional grid uses receipt order. A wall correction cannot put a sell
+    # ahead of its buy. Adjust only the sort key, never a timestamp or budget day.
+    previous = {}
+    receipt_order = {}
+    for entry in sorted((e for e in entries if e["strategy_id"] in provisional and e["order_id"]),
+                        key=lambda e: postings.get(e["id"], (0, 0))[1]):
+        phase, seq = postings.get(entry["id"], (0, 0))
+        key = entry["strategy_id"], phase
+        stamp = datetime.fromisoformat(entry["received_at"])
+        previous[key] = max(previous.get(key, stamp), stamp)
+        if seq:
+            receipt_order[entry["id"]] = previous[key], seq
+
+    def sort_key(entry):
+        ref = entry.get("id")
+        phase = postings.get(ref, (entry.get("_phase", 0), 0))[0]
+        if ref in receipt_order:
+            return phase, *receipt_order[ref], ""
+        stamp = entry.get("received_at", entry["time"]) if entry["strategy_id"] in provisional else entry["time"]
+        return phase, datetime.fromisoformat(stamp), 0, entry.get("received_at", "")
+
+    entries.sort(key=sort_key)
     configs = {s["id"]: s for s in strategies}
     result = {}
     daily = defaultdict(lambda: {"realized": ZERO, "known": True, "buy_value": ZERO, "sell_value": ZERO})
@@ -61,6 +122,18 @@ def project(strategies, fills, ledger, day=None):
             {"quantity": 0, "cost": ZERO, "realized": ZERO, "realized_known": True, "fees_complete": True},
         )
         qty = entry["quantity"]
+        if entry["side"] == "inventory_reduction":
+            # Release shares from the grid at their moving-average basis. This
+            # is not an execution, so neither daily turnover nor P&L changes.
+            held = state["quantity"]
+            if configs[sid]["mode"] != "live" or type(qty) is not int or not 0 < qty <= held:
+                raise ValueError("調減股數與策略部位不符，請重新核對持股")
+            state["quantity"] = held - qty
+            if not state["quantity"]:
+                state["cost"] = ZERO
+            elif state["cost"] is not None:
+                state["cost"] = state["cost"] * state["quantity"] / held
+            continue
         if entry["side"] == "simulation_exit":
             if configs[sid]["mode"] not in {"demo", "paper"} or qty <= 0 or qty != state["quantity"]:
                 raise ValueError("模擬結束紀錄與策略部位不符，需核對帳本")
@@ -117,7 +190,9 @@ def project(strategies, fills, ledger, day=None):
                 .date()
                 .isoformat()
             )
-            limit_buys[(sid, limit_day)] += value
+            # Existing spending limits concern only orders dispatched by this application.
+            if entry["order_id"] is not None:
+                limit_buys[(sid, limit_day)] += value
         else:
             if qty > state["quantity"]:
                 raise ValueError("成交賣出數量超過已歸屬部位，需對帳")
@@ -175,6 +250,7 @@ def project(strategies, fills, ledger, day=None):
                 "sell_value": str(sum((v["sell_value"] for v in filtered), ZERO)),
                 "handoffs": handoffs[sid],
                 "opening_replaced": sid in replaced_openings,
+                "manual_count": sum(1 for f in manual if f["strategy_id"] == sid),
             }
         )
     settlement = {}

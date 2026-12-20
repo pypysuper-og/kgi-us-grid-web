@@ -15,7 +15,7 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 7
 
 
 SCHEMA = """
@@ -71,6 +71,7 @@ class Store:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        self.receipt_clock = None
         self.db = sqlite3.connect(path, timeout=5)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -99,7 +100,10 @@ class Store:
                 self.db.execute(
                     "UPDATE orders SET settlement_currency=? WHERE strategy_id=?", (currency, strategy["id"])
                 )
-        self.db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+        # Version 5 readers would silently omit manual executions. Keep their
+        # compatibility until the first such posting, then guard against downgrade.
+        if self.db.execute("PRAGMA user_version").fetchone()[0] < 5:
+            self.db.execute("PRAGMA user_version=5")
         self.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(1,?)", (utcnow().isoformat(),))
         self.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(2,?)", (utcnow().isoformat(),))
         self.db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(3,?)", (utcnow().isoformat(),))
@@ -112,6 +116,7 @@ class Store:
         # Connection-local display cache only. Trading/report queries remain fresh.
         # SQLite rolls this revision back with the data; never cache inside a transaction.
         self._summary_cache = None
+        self._manual_originals = None
         self._summary_key = None
         self.db.executescript("CREATE TEMP TABLE display_revision(value INTEGER NOT NULL); INSERT INTO display_revision VALUES(0);")
         for name, operation, condition in (
@@ -119,7 +124,7 @@ class Store:
             ("strategy_delete", "DELETE ON strategies", ""),
             ("strategy_params", "UPDATE OF params,owner,mode ON strategies", ""),
             ("fill", "INSERT ON fills", ""),
-            ("ledger", "INSERT ON ledger_entries", "WHEN NEW.kind IN ('opening','opening_cost','fee','inventory_handoff','simulation_exit')"),
+            ("ledger", "INSERT ON ledger_entries", "WHEN NEW.kind IN ('opening','opening_cost','fee','inventory_handoff','simulation_exit','position_adjustment','inventory_reduction')"),
             ("settlement", "UPDATE OF settlement_currency ON orders", ""),
         ):
             self.db.execute(
@@ -252,11 +257,48 @@ class Store:
     def pending(self, sid=None):
         return [o for o in self.orders(sid) if o["status"] not in TERMINAL or o["unknown"]]
 
-    def report(self, day=None):
+    def append_position_adjustment(self, sid, data, posted_at, *, reduction=False):
+        if not self.db.in_transaction:
+            raise RuntimeError("部位調整須與帳本一併寫入")
+        # A v6 reader ignores quantity-only reductions. Never let a subsequent
+        # detailed posting remove the downgrade guard.
+        required = 7 if reduction else 6
+        current = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if current < required:
+            self.db.execute(f"PRAGMA user_version={required}")
+            self.db.executemany("INSERT OR IGNORE INTO schema_migrations VALUES(?,?)",
+                                [(v, posted_at) for v in range(current + 1, required + 1)])
+        self.db.execute("INSERT INTO ledger_entries(strategy_id,kind,data,time) VALUES(?,?,?,?)",
+                        (sid, "inventory_reduction" if reduction else "position_adjustment", encode(data), posted_at))
+        self._manual_originals = None
+
+    def prior_sales(self, owner):
+        return {row[0] for row in self.db.execute(
+            "SELECT k.value FROM ledger_entries e, json_each(e.data,'$.prior_sales') k "
+            "WHERE e.kind='inventory_reduction' AND json_extract(e.data,'$.owner')=?", (owner,)
+        )}
+
+    def manual_originals(self):
+        """Original sequences already posted from matched external executions."""
+        version = self.db.execute("PRAGMA data_version").fetchone()[0]
+        if self._manual_originals is not None and self._manual_originals[0] == version:
+            return self._manual_originals[1]
+        keys = set()
+        for row in self.db.execute("SELECT data FROM ledger_entries WHERE kind='position_adjustment'"):
+            data = json.loads(row["data"])
+            keys.update((data["owner"], data["receipt"]["symbol"], org) for org in data.get("originals", ()))
+        if not self.db.in_transaction:
+            self._manual_originals = version, keys
+        return keys
+
+    def report(self, day=None, *, preview_entry=None):
+        ledger = self.rows("SELECT * FROM ledger_entries ORDER BY id")
+        if preview_entry is not None:
+            ledger.append(preview_entry)
         return project(
             self.strategies(),
             self.fills(),
-            self.rows("SELECT * FROM ledger_entries ORDER BY id"),
+            ledger,
             day,
         )
 
@@ -293,12 +335,16 @@ class Store:
         return self.rows("SELECT f.*,o.settlement_currency FROM fills f JOIN orders o ON o.id=f.order_id ORDER BY f.rowid DESC LIMIT 50")
 
     def history(self, sid, kind, before=None, limit=50):
-        if kind not in {"orders", "fills", "events"} or type(limit) is not int or not 1 <= limit <= 100:
+        if kind not in {"orders", "fills", "events", "adjustments"} or type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("歷史類型或每頁筆數不符")
         if before is not None and (type(before) is not int or before < 1):
             raise ValueError("歷史頁碼不符，請回到最新一頁")
         args = [sid]
-        if kind == "fills":
+        if kind == "adjustments":
+            sql = ("SELECT id AS history_cursor,time,data FROM ledger_entries "
+                   "WHERE strategy_id=? AND kind='position_adjustment'")
+            cursor = "id"
+        elif kind == "fills":
             sql = (
                 "SELECT f.rowid AS history_cursor,f.*,o.price AS limit_price,o.settlement_currency "
                 "FROM fills f JOIN orders o ON o.id=f.order_id WHERE f.strategy_id=?"
@@ -313,6 +359,9 @@ class Store:
         args.append(limit + 1)
         rows = self.rows(sql + f" ORDER BY {cursor} DESC LIMIT ?", args)
         more = len(rows) > limit
+        if kind == "adjustments":
+            for row in rows:
+                row["trades"] = json.loads(row.pop("data"))["trades"]
         return {"rows": rows[:limit], "next": rows[limit - 1]["history_cursor"] if more else None}
 
     def fills(self):
@@ -322,6 +371,17 @@ class Store:
 
     def position(self, sid):
         return next(r for r in self.report()["rows"] if r["strategy_id"] == sid)
+
+    def ledger_time(self, mode):
+        """Record the actual reading. Ledger sequence orders changes to inventory."""
+        local = utcnow()
+        if mode == "demo":
+            return local.isoformat(), {}
+        if self.receipt_clock is not None:
+            instant, basis = self.receipt_clock(local)
+            if basis is not None:
+                return instant.isoformat(), {"book_order": True, "computer_time": local.isoformat(), "clock_basis": basis}
+        return local.isoformat(), {"book_order": True}
 
     def add_strategy(self, params: StrategyInput, owner: str, import_key=None):
         sid = uuid.uuid4().hex
@@ -341,6 +401,7 @@ class Store:
                 ),
             )
             if params.initial_inventory:
+                opened, clock = self.ledger_time(params.mode)
                 self.db.execute(
                     "INSERT INTO ledger_entries(strategy_id,kind,data,time) VALUES(?,?,?,?)",
                     (
@@ -350,9 +411,10 @@ class Store:
                             {
                                 "quantity": params.initial_inventory,
                                 "cost": None if params.initial_cost is None else str(params.initial_cost),
+                                **clock,
                             }
                         ),
-                        utcnow().isoformat(),
+                        opened,
                     ),
                 )
             self.db.execute(
@@ -456,8 +518,17 @@ class Store:
                 }
         return evidence
 
-    def not_sent(self, intent_id):
+    def not_sent(self, intent_id, *, advance_cycle=False):
         with self.transaction():
+            if advance_cycle:
+                # Only a confirmed pre-call cancellation can consume the unused key.
+                # A later observation gets a new key, never a replay of this intent.
+                self.db.execute(
+                    "UPDATE strategies SET cycle=cycle+1 WHERE id IN ("
+                    "SELECT strategy_id FROM orders WHERE id=? AND status='awaiting_report' "
+                    "AND filled=0 AND unknown=1)",
+                    (intent_id,),
+                )
             self.db.execute("UPDATE order_intents SET outcome='not_sent' WHERE id=?", (intent_id,))
             self.db.execute(
                 "UPDATE orders SET status='not_sent',unknown=0 WHERE id=?", (intent_id,)
@@ -530,19 +601,20 @@ class Store:
         if qty == order["quantity"]:
             status = "filled"
         delta = qty - order["filled"]
-        received = utcnow().isoformat()
         quality = "source" if trade_time else "received"
         if delta:
+            received, clock = self.ledger_time(order["mode"])
             when = datetime.fromisoformat(trade_time or received)
             if when.tzinfo is None or value <= decimal(order["filled_value"]):
                 raise ValueError("成交時間或金額不足，需對帳")
         terminal_changed = status in TERMINAL and (order["status"] not in TERMINAL or order["unknown"])
         with self.transaction():
             if delta:
+                fill_id = uuid.uuid4().hex
                 self.db.execute(
                     "INSERT INTO fills VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                     (
-                        uuid.uuid4().hex,
+                        fill_id,
                         oid,
                         order["strategy_id"],
                         order["side"],
@@ -555,6 +627,11 @@ class Store:
                         source_time,
                     ),
                 )
+                if clock:
+                    self.db.execute(
+                        "INSERT INTO ledger_entries(strategy_id,kind,data,time) VALUES(?,?,?,?)",
+                        (order["strategy_id"], "fill_receipt", encode({"fill_id": fill_id, **clock}), received),
+                    )
                 # Validate allocation before commit. Sell fills must not create a short ledger.
                 self.position(order["strategy_id"])
                 if quality == "received":

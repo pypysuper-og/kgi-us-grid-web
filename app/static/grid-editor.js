@@ -20,7 +20,8 @@ function marketText(entry,symbol){
  const q=entry.quote;
  if(q&&status==="live"){
   const ages=state.strategies.filter(s=>s.mode!=="demo"&&s.params.symbol===symbol).map(s=>s.params.quote_max_age),limit=ages.length?Math.min(...ages):15;
-  if([q.source_time,q.received_time].some(t=>!t||Date.now()-Date.parse(t)>limit*1000))status="stale";
+  const now=WorkspaceView.marketNow(state);
+  if([q.source_time,q.received_time].some(t=>!t||!Number.isFinite(Date.parse(t))||now-Date.parse(t)>limit*1000||now-Date.parse(t)<-2000))status="stale";
  }
  if(backendError)status="disconnected";
  const label=q?.kind==="trade"?"最後成交":q?.kind==="snapshot"?"快照參考價":"參考價（非新成交）";
@@ -28,23 +29,24 @@ function marketText(entry,symbol){
 }
 function marketCell(s){const n=el("div",undefined,"market-cell");n.append(el("strong",s.params.symbol));n.append(el("small",s.mode==="demo"?(state.quotes?.[s.id]?`${number(state.quotes[s.id].price)} USD（離線）`:"離線行情"):marketText(state.market?.[s.params.symbol],s.params.symbol)));return n;}
 
-HELP.parameters=["總體參數設定與 CLOV 案例",[
+HELP.parameters=["總體參數設定與網格範例",[
  "模式：離線展示使用本機行情；行情模擬使用正式行情、本機撮合；正式交易須另外登入選帳、啟用實單、對帳及啟動。清單的模式選單只篩選顯示。儲存與預覽不下單。",
  "策略名稱用於辨識；商品代號先用券商 SubOrder 合約清單查核。存在於清單不保證當下可成交，行情權限、交易時段與券商最終受理仍須符合。離線演練可保留未驗證代號。",
  "方向：雙邊買賣／單邊買／單邊賣。只賣已有持股、不放空。每筆股數是每次委託股數；期初股數是分配給策略的既有庫存，不會啟動即買入。",
- "CLOV 案例：起始 4.50、下界 4.00、上界 5.00、固定間距 0.02。整個範圍有 50 個價格間隔、51 個價位；起始價是初始基準，不是立即成交價。",
+ "以虛構標的 DEMO-01 為例，起始 4.50、下界 4.00、上界 5.00、固定間距 0.02。整個範圍有 50 個價格間隔、51 個價位；起始價是初始基準，不是立即成交價。",
  "基準 4.50、零持股：跌到 4.48 觸發買 1 股；該單全部成交才將基準移至委託格價 4.48。之後跌到 4.46 可再買，或漲到 4.50 可賣。若零持股先漲至 4.52，不會賣空。",
  "若進階選用最少保留 0、最多持股 20、期初 0、每筆 1 股：持續下跌且逐筆全部成交時，第 20 筆在 4.10 即碰到持股上限，不會繼續買到 4.00。反彈賣出後才釋放額度。預覽只列部位允許的委託，不是一次掛滿格子。",
  "固定金額以 USD 計；百分比以起始價換算一次固定價差，不隨成交複利重算。自動劃格：間距＝（上界－下界）÷ 格子數。預設起始價為中點，可改；中點或自訂價未落在上下界格線時，實際格線以起始價平移並明示。",
  "連動：改格數會依上下界重算間距；改間距則固定上下界反算格數。改上下界沿用最近選定的計算方式。直接改起始價會停止跟隨中點；可勾選恢復。5.50～7.00 分20格得到0.075，未符合美分精度；可套用15格／0.10或25格／0.06。不會暗中四捨五入。",
  "買價下界／賣價上界預設限制委託限價；例如下界5.50、買單限價5.53，市場5.30仍可能成交在5.30。可勾選『行情低於下界時不新增買單』，回到範圍自動繼續；不會撤銷已送單，也不保證成交價位於界線內。不是停損或自動平倉。",
- "編輯預設保留目前網格基準及部位。例：SOUN起始6.00、間距0.03，買在5.97後只提高每日預算，下一買點仍是5.94，不能重買5.97。只有明確勾選『重設基準為本次起始價』才重設；改間距沿用目前基準。預覽使用本次選定基準及目前持股，儲存不自動啟動。",
+ "編輯預設保留目前網格基準及部位。以 DEMO-01 為例，起始6.00、間距0.03，買在5.97後只提高每日預算，下一買點仍是5.94，不能重買5.97。只有明確勾選『重設基準為本次起始價』才重設；改間距沿用目前基準。預覽使用本次選定基準及目前持股，儲存不自動啟動。",
  "期初總成本是既有部位合計美元成本，不是每股成本；未知留空，不當成 0。勾選來源確認不是實單開關。",
  "進階持股上限與金額限制留空不啟用；既有策略的明確限制仍保留。選用金額限制時，單筆最大金額限制價格×股數，買賣皆適用；每日買入上限按美東成交日累計，不因賣出扣回、不含後補費用。帳戶共用額度及筆數也在實單確認的進階項目選填。",
  "停止日期以台灣時間含當日；到期只停新單，委託與持股不會自動消失。結算選 TWD 仍以 USD 計算股價、成本、格距與金額限制。行情有效秒數是資料時效門檻，不是更新頻率。",
  "4.48 買 1 股、4.50 賣 1 股僅是 USD 0.02 毛價差，未扣交易費用。任何預覽都不是獲利保證。"
 ]];
 HELP.market=["商品查核與動態行情",[
+   "校時在背景進行，不用等候。從「帳戶與連線」查看校正秒數與時間來源。時間服務中斷時最多沿用上次成功結果 2 小時，沒有有效結果時使用電腦時間並自動重試。校時不會更改 Windows 時鐘或延長行情效期。",
  "輸入商品後自動查核目前選定帳戶的美股合約清單，再取得快照及訂閱 USQuote Tick。未登入時先完成帳戶與連線；不會替你登入。離線展示可使用未驗證代號。",
  "合約清單確認的是券商列示的美股商品，不是當下保證受理或成交。休市、權限或暫停交易仍可能影響下單。沒有行情不能拿網格價或成本冒充。",
  "畫面區分來源快照、非新成交參考價、有效成交、暫無新行情與斷線。「暫無新行情」會保留最後資料與來源時間，等待新行情後再判斷，不代表連線中斷。Tick 成交量為 0 不算新成交。Unix timestamp 或帶時區時間會自動辨識；來源缺時區時保留原時間與價格、標示時區未知，不要求手選。",
@@ -122,7 +124,8 @@ function usableReference(){
  const symbol=fieldInput("symbol").value.trim().toUpperCase(),entry=state?.owner?state.market?.[symbol]:null,q=entry?.quote;
  if(!q||!verifiedSymbol||verifiedSymbol.symbol!==symbol||verifiedSymbol.generation!==state.generation||["stale","disconnected","error"].includes(entry.status))return null;
  const price=Number(q.price),times=[q.source_time,q.received_time].map(t=>Date.parse(t));
- return Number.isFinite(price)&&price>=1&&times.every(t=>Number.isFinite(t)&&Date.now()-t<=15000&&Date.now()-t>=-2000)?q:null;
+ const now=WorkspaceView.marketNow(state);
+ return Number.isFinite(price)&&price>=1&&times.every(t=>Number.isFinite(t)&&now-t<=15000&&now-t>=-2000)?q:null;
 }
 function suggestRange(explicit){
  const q=usableReference();if(!q||editing&&!explicit||!explicit&&(rangeTouched||rangeSeeded))return;

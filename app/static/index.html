@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>美股網格工作台</title><link rel="icon" type="image/svg+xml" href="/static/workbench-logo.svg"><link rel="alternate icon" type="image/x-icon" href="/static/workbench.ico"><link rel="stylesheet" href="/static/style.css"><script src="/static/showcase.js" defer></script></head>
 <body>
-<header class="top"><div class="brand"><img class="brandmark" src="/static/workbench-logo.svg" width="30" height="30" alt="" aria-hidden="true"><div><strong>美股網格工作台</strong><small>LOCAL TRADING WORKSPACE</small></div></div><div class="session"><span id="connection" class="pill" title="工作台引擎狀態；券商登入與帳戶連線請看右側標示">引擎準備中</span><span id="broker-connection" class="pill neutral">券商未登入</span><span id="account">未選帳戶</span><button id="layout-open" class="ghost">版面／字體</button><button id="live-open" class="ghost">實單設定</button><button id="showcase-open" class="ghost">展示放映</button><button id="manual-open" class="manual-open">功能說明</button><button id="login-open" class="ghost">帳戶與連線</button><button id="shutdown-open" class="ghost">結束程式</button></div></header>
+<header class="top"><div class="brand"><img class="brandmark" src="/static/workbench-logo.svg" width="30" height="30" alt="" aria-hidden="true"><div><strong>美股網格工作台</strong><small>LOCAL TRADING WORKSPACE</small></div></div><div class="session"><span id="connection" class="pill" title="工作台引擎狀態；券商登入與帳戶連線請看右側標示">引擎準備中</span><span id="broker-connection" class="pill neutral">券商未登入</span><span id="market-clock" class="pill neutral" hidden></span><span id="account">未選帳戶</span><button id="layout-open" class="ghost">版面／字體</button><button id="live-open" class="ghost">實單設定</button><button id="showcase-open" class="ghost">展示放映</button><button id="manual-open" class="manual-open">功能說明</button><button id="login-open" class="ghost">帳戶與連線</button><button id="shutdown-open" class="ghost">結束程式</button></div></header>
 <main>
 <section class="heading"><div><p class="eyebrow">STRATEGY OVERVIEW</p><h1>美股網格交易</h1><p class="muted">策略監控 · 網格規劃 · 委託成交 · 跨日成本</p></div><div class="heading-actions"><button id="monitor-all-start" class="primary">全部啟動監控</button><button id="monitor-all-stop" class="secondary">全部停止監控</button><button id="quote-open" class="secondary">離線行情</button><button id="backup" class="secondary">備份帳本</button><button id="import-open" class="secondary">匯入／匯出策略</button><button id="new-strategy" class="primary">＋ 新增網格</button></div></section>
 <div id="notice" class="notice" role="status">初始化中</div>
@@ -10,9 +10,9 @@
 <nav class="workspace-switch" aria-label="工作區切換"><button type="button" data-workspace="strategies" class="selected">策略與設定</button><button type="button" data-workspace="detail">規劃與紀錄</button></nav><div class="workspace" data-view="strategies"><section class="panel strategies-panel"><div class="panel-head"><div><h2>網格策略</h2><p>點選策略列，下方查看設定，右側查看規劃與紀錄</p></div><select id="mode-filter" aria-label="篩選策略模式"><option value="all">所有模式</option><option value="demo">離線展示</option><option value="paper">行情模擬</option><option value="live">正式交易</option></select></div><div class="strategy-stack"><div class="strategy-upper"><div id="strategies" class="strategy-list"></div><div id="empty" class="empty"><span class="empty-icon">▦</span><h3 id="empty-title">建立你的第一組網格</h3><p id="empty-message">自行選擇商品、執行模式與網格參數。新增後保持暫停。</p><button id="empty-create" class="primary">＋ 新增網格</button></div></div><div id="split-vertical" class="splitter row-splitter" role="separator" tabindex="0" aria-label="調整上下區塊" aria-orientation="horizontal" aria-valuemin="20" aria-valuemax="80" aria-valuenow="46"></div><section id="strategy-settings" class="settings-panel" aria-label="策略設定內容"></section></div></section><div id="split-horizontal" class="splitter column-splitter" role="separator" tabindex="0" aria-label="調整左右區塊" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50"></div>
 <section class="panel detail-panel"><div class="panel-head"><div><p class="eyebrow">STRATEGY DETAIL</p><h2 id="detail-title">策略與帳本</h2></div><span id="detail-mode" class="pill neutral">尚未選取</span></div><nav class="tabs" aria-label="策略詳情"><button data-tab="plan" class="selected">規劃</button><button data-tab="orders">委託</button><button data-tab="fills">成交</button><button data-tab="pnl">成本損益</button><button data-tab="events">事件</button></nav><div id="detail" class="detail-body"><p class="empty-small">選擇左側策略開始查看</p></div></section></div>
 
-<footer><span id="freshness">尚未更新</span><span>停止策略與平倉是不同操作；瀏覽器關閉分頁仍須另結束後端。</span><span>v0.1.20 · 本地資料保存</span></footer>
+<footer><span id="freshness">尚未更新</span><span>停止策略與平倉是不同操作；瀏覽器關閉分頁仍須另結束後端。</span><span>v0.1.21 · 本地資料保存</span></footer>
 </main>
-<dialog id="quote-dialog" aria-labelledby="quote-title"><div class="dialog-head"><h2 id="quote-title">離線行情控制</h2><button type="button" class="close" data-close="quote-dialog" aria-label="關閉行情視窗">×</button></div><section class="panel scenario"><div><h2>離線行情控制</h2><p>只影響「離線展示」策略。可設定部分成交，觀察停止與撤單。</p></div><form id="quote-form"><label>商品<input name="symbol" value="AAPL" required maxlength="24"></label><label>情境價格<input name="price" value="98" type="number" min="1" step="0.01" required></label><label>單次最多成交股數<input name="fill_limit" type="number" min="0" step="1" placeholder="留空＝全數；0＝只掛單"></label><button class="secondary" type="submit">送入行情</button></form></section><div class="dialog-actions"><button type="button" class="secondary" data-close="quote-dialog">關閉行情視窗</button></div></dialog>
+<dialog id="quote-dialog" aria-labelledby="quote-title"><div class="dialog-head"><h2 id="quote-title">離線行情控制</h2><button type="button" class="close" data-close="quote-dialog" aria-label="關閉行情視窗">×</button></div><section class="panel scenario"><div><h2>離線行情控制</h2><p>只影響「離線展示」策略。可設定部分成交，觀察停止與撤單。</p></div><form id="quote-form"><label>商品<input name="symbol" value="DEMO-01" required maxlength="24"></label><label>情境價格<input name="price" value="98" type="number" min="1" step="0.01" required></label><label>單次最多成交股數<input name="fill_limit" type="number" min="0" step="1" placeholder="留空＝全數；0＝只掛單"></label><button class="secondary" type="submit">送入行情</button></form></section><div class="dialog-actions"><button type="button" class="secondary" data-close="quote-dialog">關閉行情視窗</button></div></dialog>
 <dialog id="help-dialog" aria-labelledby="help-title"><div class="dialog-head"><h2 id="help-title">使用說明</h2><button type="button" class="close" data-close="help-dialog" aria-label="關閉使用說明">×</button></div><div id="help-body"></div><div class="dialog-actions"><button type="button" class="secondary" data-close="help-dialog">我知道了</button></div></dialog>
 <dialog id="strategy-dialog" aria-labelledby="strategy-form-title"><form id="strategy-form" novalidate>
 <div class="dialog-head"><h2 id="strategy-form-title">新增網格</h2><button type="button" class="close" data-close="strategy-dialog" aria-label="關閉">×</button></div>
@@ -21,7 +21,7 @@
 <div id="editor-scroll"><p id="wizard-tip" class="help" hidden></p>
 <section id="auto-grid" class="auto-grid"><label class="check"><input id="auto-enabled" type="checkbox">依上下界與格子數自動劃格</label><div id="auto-options" hidden><label>格子數（價格間隔數）<input id="grid-intervals" type="number" min="1" max="1000" step="1" value="20"></label><label class="check" id="midpoint-choice"><input id="midpoint-start" type="checkbox" checked>起始價跟隨上下界中點</label><p class="help">填入格子數，程式計算間距與起始價；需要自訂時再展開進階設定。</p><p id="auto-result" role="status"></p></div></section>
 <div class="form-grid" id="basic-fields">
-<label>策略名稱<input name="name" required maxlength="40"></label><label>商品代號<input name="symbol" required maxlength="24" placeholder="例如 AAPL"></label>
+<label>策略名稱<input name="name" required maxlength="40"></label><label>商品代號<input name="symbol" required maxlength="24" placeholder="請輸入商品代號"></label>
 <label>執行模式<select name="mode" required><option value="">請選擇執行模式</option><option value="demo">離線展示 · 無券商連線</option><option value="paper">行情模擬 · 正式行情／本機撮合</option><option value="live">正式交易 · 需另啟用實單並啟動策略</option></select></label>
 <label>買價下界（USD）<input name="lower_price" value="80" type="number" min="1" step=".01" required></label><label>賣價上界（USD）<input name="upper_price" value="120" type="number" min="1" step=".01" required></label>
 <label>每筆股數<input name="quantity" value="10" type="number" min="1" step="1" required></label>
@@ -39,7 +39,7 @@
 <dialog id="action-dialog"><div class="dialog-head"><h2 id="action-title">確認操作</h2><button class="close" data-close="action-dialog" aria-label="關閉">×</button></div><div id="action-body"></div><p id="action-error" class="error" role="alert"></p><div id="action-buttons" class="dialog-actions"></div></dialog>
 <dialog id="login-dialog" aria-labelledby="login-title"><div class="dialog-head"><h2 id="login-title">帳戶與連線</h2><button class="close" data-close="login-dialog" aria-label="關閉">×</button></div>
 <nav class="login-steps" aria-label="登入步驟"><span id="step-login">1 登入正式環境</span><span id="step-account">2 選擇帳戶</span><span id="step-ready">3 連線完成</span></nav>
-<div class="login-grid"><section class="login-progress"><h3 id="login-phase-title">登入進度</h3><p id="login-stage" role="status">尚未登入券商</p><pre id="sdk-output" aria-label="SDK 即時輸出" tabindex="0">等待登入輸出…</pre><small>SDK 輸出即時更新；帳密與帳號會遮蔽。輸出不等於委託或成交確認。</small></section>
+<div class="login-grid"><section class="login-progress"><h3 id="login-phase-title">登入進度</h3><p id="login-stage" role="status">尚未登入券商</p><p id="clock-detail" hidden></p><pre id="sdk-output" aria-label="SDK 即時輸出" tabindex="0">等待登入輸出…</pre><small>SDK 輸出即時更新；帳密與帳號會遮蔽。輸出不等於委託或成交確認。</small></section>
 <section><form id="login-form"><label>身分證字號<input name="person_id" autocomplete="off" required></label><label>登入密碼<input name="password" type="password" autocomplete="off" required></label><label class="check"><input name="confirm_production" type="checkbox" required>我確認登入正式環境；登入與選帳不會自動送單</label><button class="primary" type="submit">登入券商</button></form>
 <div id="account-step" hidden><h3>登入成功，請選擇帳戶</h3><p>選帳成功後會自動關閉此視窗。實單需另行啟用。</p><div id="account-selector"></div></div>
 <div id="connected-step" hidden><h3>正式帳戶連線</h3><p id="connected-account"></p><p>斷線暫停新單；同帳戶重連後自動查核，恢復原本監控中的策略及剩餘額度。無法對應的委託或庫存差異才需人工處理，未知單不重送。此狀態依 SDK 登入與斷線回呼判定。</p></div>
@@ -60,12 +60,45 @@
 <div class="dialog-actions"><button type="button" id="recovery-result-recheck" class="secondary">重新查核待處理策略</button><button type="button" id="recovery-result-ack" class="primary" data-close="recovery-result-dialog">我已確認，回工作台</button></div>
 </dialog>
 <dialog id="layout-dialog" aria-labelledby="layout-title"><div class="dialog-head"><h2 id="layout-title">版面與字體</h2><button class="close" data-close="layout-dialog" aria-label="關閉">×</button></div><p>拖曳工作區中間的直線調整左右寬度，拖曳策略清單與設定之間的橫線調整高度。也可聚焦分隔線後使用方向鍵。</p><label>字體大小 <output id="layout-font-value">14 px</output><input id="layout-font" type="range" min="11" max="22" step="1" value="14"></label><p id="layout-status" role="status">設定會保存在本機資料庫，下次啟動自動套用。</p><div class="dialog-actions"><button id="layout-reset" class="secondary">恢復預設</button><button id="layout-save" class="primary">儲存版面</button></div></dialog>
+<dialog id="adjustment-dialog" aria-labelledby="adjustment-title">
+  <div class="dialog-head">
+    <h2 id="adjustment-title">部位調整</h2>
+    <button type="button" class="close" id="adjustment-close" aria-label="關閉部位調整">×</button>
+  </div>
+  <p id="adjustment-lead" class="adjustment-lead">補登在網格外已成交的買賣。只更新本機帳本，不會向券商下單、撤單或啟動策略。</p>
+  <div id="adjustment-summary" aria-live="polite"></div>
+  <div class="adjustment-tools">
+    <button type="button" class="secondary" id="adjustment-toggle" hidden>補登買賣明細</button>
+    <button type="button" class="secondary" id="adjustment-refresh">重查庫存</button>
+    <button type="button" class="secondary" id="adjustment-edit" hidden>返回修改明細</button>
+    <button type="button" class="secondary" id="adjustment-login" hidden>帳戶與連線</button>
+    <button type="button" class="secondary" id="adjustment-help">補登說明</button>
+  </div>
+  <section id="adjustment-external" hidden></section>
+  <form id="adjustment-form">
+    <div id="adjustment-entries"></div>
+    <div class="adjustment-tools">
+      <button type="button" class="secondary" id="adjustment-add">＋ 新增一筆成交</button>
+      <button type="submit" id="adjustment-preview" class="primary">查核並預覽</button>
+    </div>
+  </form>
+  <section id="adjustment-result" aria-live="polite" tabindex="-1" hidden></section>
+  <p id="adjustment-error" class="error" role="alert"></p>
+  <label class="check" id="adjustment-extra-label" hidden><input type="checkbox" id="adjustment-extra"><span></span></label>
+  <label class="check" id="adjustment-ack-label" hidden><input type="checkbox" id="adjustment-ack">我已核對成交明細、持股與成本，確認這些成交屬於本策略且尚未入帳。</label>
+  <div class="dialog-actions">
+    <button type="button" id="adjustment-back" class="secondary">回工作台</button>
+    <button type="button" id="adjustment-status" class="secondary" hidden>查詢本次調整結果</button>
+    <button type="button" id="adjustment-confirm" class="primary" disabled hidden>確認補登，保持暫停</button>
+  </div>
+</dialog>
 <input id="legacy-file" type="file" accept=".json" hidden>
 <div id="toast" role="status" class="toast" hidden></div>
 <script src="/static/workspace-view.js" defer></script><script src="/static/app.js" defer></script><script src="/static/grid-editor.js" defer></script><script src="/static/editor-library.js" defer></script><script src="/static/start-flow.js" defer></script><script src="/static/order-diagnostics.js" defer></script><script src="/static/recovery.js" defer></script><script src="/static/workspace-layout.js" defer></script><script src="/static/presentation-settings.js" defer></script>
 <script src="/static/workbench-ux.js" defer></script>
 <script src="/static/strategy-transfer.js" defer></script>
 <script src="/static/inventory-handoff.js" defer></script>
+<script src="/static/position-adjustment.js" defer></script>
 <script src="/static/simulation-exit.js" defer></script>
 <script src="/static/manual-content.js" defer></script>
 <script src="/static/manual-page.js" defer></script>

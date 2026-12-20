@@ -2,6 +2,7 @@ from collections import OrderedDict
 from copy import deepcopy
 from contextlib import contextmanager, nullcontext
 from datetime import date, timedelta
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ from .calendar import MarketCalendar
 from .editor_library import EditorLibrary, reusable_params
 from .strategy_transfer import export_parameters, import_parameters
 from .inventory_handoff import InventoryHandoff
+from .position_adjustment import PositionAdjustment
 from .simulation_exit import SimulationExit
 from .models import (
     ET,
@@ -34,6 +36,7 @@ from .models import (
     utcnow,
 )
 from .market import MarketWatch
+from .market_clock import market_sample, market_tick
 from .storage import Store, encode
 from .recovery import Recovery, compatible
 from .audit import Audit, AuditUnavailable, COMMAND, observed, broker_reference
@@ -41,6 +44,10 @@ from .audit import Audit, AuditUnavailable, COMMAND, observed, broker_reference
 
 class ShutdownBeforeDispatch(ValueError):
     pass
+
+
+class MarketTimeChanged(ValueError):
+    """The final time check refused a new order before the SDK was called."""
 
 
 class Core:
@@ -71,6 +78,7 @@ class Core:
         self.store.recover()
         self.broker = broker or SuperPyBroker(audit=self.audit)
         self.broker.audit = self.audit
+        self.store.receipt_clock = partial(market_sample, self.broker)
         self.market = MarketWatch(self.broker)
         self.market_consumers = {}
         self.live_armed = False
@@ -100,6 +108,7 @@ class Core:
         self.match_observations = {}
         self.recovery = Recovery(self)
         self.inventory_handoff = InventoryHandoff(self)
+        self.position_adjustment = PositionAdjustment(self)
         self.simulation_exit = SimulationExit(self)
         step("restore_books")
         saved_books = self.store.latest_paper_books()
@@ -134,6 +143,10 @@ class Core:
                 "UPDATE strategies SET status='paused',reconciled=0,reason=? WHERE id=?", (reason, sid)
             )
             self.store.event("needs_attention", reason, sid)
+
+    def market_reading(self, mode="live"):
+        local = utcnow()
+        return (local, None) if mode == "demo" else market_sample(self.broker, local)
 
     def quote_warning(self, sid, message=None):
         if self.quote_warnings.get(sid) == message:
@@ -232,6 +245,15 @@ class Core:
 
     def cmd_inventory_handoff_status(self, operation_id):
         receipt = self.inventory_handoff.completed(operation_id)
+        return {"found": receipt is not None, "receipt": receipt}
+
+    def cmd_position_adjustment(self, strategy_id, trades=None, confirm=False, operation_id=None, version=None,
+                                acknowledge_unallocated=False, align=False):
+        return self.position_adjustment.command(strategy_id, trades, confirm, operation_id, version,
+                                                acknowledge_unallocated, align=align)
+
+    def cmd_position_adjustment_status(self, operation_id):
+        receipt = self.position_adjustment.completed(operation_id)
         return {"found": receipt is not None, "receipt": receipt}
 
     def cmd_simulation_exit(self, strategy_id, confirm=False, version=None, operation_id=None):
@@ -354,7 +376,7 @@ class Core:
 
     def start_strategy(
         self, strategy_id, revision, confirm_live=False, automatic=False, expected_generation=None,
-        expected_order_observation=None, rejected_order_id=None,
+        expected_order_observation=None,
     ):
         if self.fault:
             raise ValueError(self.fault)
@@ -363,7 +385,7 @@ class Core:
             raise ValueError("策略版本已變更或已封存")
         if row["status"] == "active":
             return {"already_active": True}
-        if p.end_date < utcnow().astimezone(TW).date():
+        if p.end_date < self.market_reading(p.mode)[0].astimezone(TW).date():
             raise ValueError("策略已超過台灣停止日期")
         if not row["reconciled"] or any(o["unknown"] for o in self.store.pending(strategy_id)):
             raise ValueError("尚未完成對帳或仍有在途／未知委託")
@@ -401,7 +423,7 @@ class Core:
                     raise ValueError("會話或帳戶已改變；本次查核不能恢復監控")
                 if expected_order_observation is not None and (
                     self.broker.order_observation(p.symbol) != expected_order_observation
-                    or not self.calendar.is_open(utcnow())
+                    or not self.calendar.is_open(self.market_reading()[0])
                 ):
                     raise ValueError("查核期間的委託回報或交易時段已變更，請重新對帳")
             started_at = utcnow().isoformat()
@@ -414,11 +436,6 @@ class Core:
                     "UPDATE strategies SET status='active',run_id=?,reason='' WHERE id=?", (rid, strategy_id)
                 )
                 self.store.event("start", "策略已啟動；等待新行情", strategy_id)
-            if expected_order_observation is not None:
-                self.recovery.states[strategy_id]["next_quote"] = {
-                    "run_id": rid, "after": started_at, "order_observation": expected_order_observation,
-                    "order_id": rejected_order_id,
-                }
         self.quotes.pop(strategy_id, None)
         self.quote_warnings.pop(strategy_id, None)
         return {"run_id": rid}
@@ -527,7 +544,7 @@ class Core:
         row, p = self.params(sid)
         if revision != row["revision"] or quote.generation != self.generation or quote.symbol != p.symbol:
             return
-        self.quotes[sid] = quote.model_dump(mode="json")
+        self.quotes[sid] = quote.observation()
         # A quote that completes a working simulated order is already used by that
         # strategy. A later poll can use the same price if it is still fresh.
         if p.mode in ("demo", "paper") and sid in paper_completed:
@@ -538,10 +555,11 @@ class Core:
         sid = row["id"]
         if self.fault or row["status"] != "active" or not row["reconciled"] or self.store.pending(sid):
             return
-        if p.end_date < utcnow().astimezone(TW).date():
+        now, _ = self.market_reading(p.mode)
+        if p.end_date < now.astimezone(TW).date():
             self.cmd_stop(sid, False)
             return
-        if not quote.fresh(utcnow(), p.quote_max_age):
+        if not quote.fresh(now, p.quote_max_age, tick=market_tick(self.broker)):
             self.quote_warning(sid, "暫無新行情；保持監控，收到有效行情後繼續評估")
             return
         recovery_fence = self.recovery.states.get(sid, {}).get("next_quote")
@@ -561,7 +579,7 @@ class Core:
                 # Capture active monitoring before pausing; a callback can arrive mid-quote.
                 self.recover_connection()
                 return
-            if not self.calendar.is_open(utcnow()):
+            if not self.calendar.is_open(now):
                 return
         if p.mode == "live" and not self.live_armed:
             self.fail(sid, "本次會話尚未啟用實單")
@@ -574,7 +592,7 @@ class Core:
         if p.max_order_value is not None and price * p.quantity > p.max_order_value:
             self.fail(sid, "觸價金額超過單筆上限")
             return
-        today = utcnow().astimezone(ET).date().isoformat()
+        today = now.astimezone(ET).date().isoformat()
         report = self.store.report(today)
         spent = sum(
             (decimal(r["limit_buy_value"]) for r in report["rows"] if r["strategy_id"] == sid), decimal(0)
@@ -629,16 +647,16 @@ class Core:
             ):
                 self.fail(sid, "超過帳戶每日買入預算")
                 return
-        decision_now = utcnow()
+        decision_now, _ = self.market_reading(p.mode)
         # Contract/holding/report calls can block; their return does not keep an old quote fresh.
-        if not quote.fresh(decision_now, p.quote_max_age):
+        if not quote.fresh(decision_now, p.quote_max_age, tick=market_tick(self.broker)):
             self.quote_warning(sid, "送單前查核期間暫無新行情；保持監控，等待下一筆有效行情")
             return
         if p.mode != "demo":
             if self.broker.disconnected.is_set():
                 self.recover_connection()
                 return
-            if not self.calendar.is_open(decision_now):
+            if not self.calendar.is_open(decision_now) or p.end_date < decision_now.astimezone(TW).date():
                 return
         if decision_now.astimezone(ET).date().isoformat() != today:
             self.quote_warning(sid, "送單前預算日期已切換；保持監控，下一筆行情重新計算預算")
@@ -657,7 +675,7 @@ class Core:
                 "price_gap": str(p.price_gap),
                 "params": p.model_dump(mode="json", exclude={"name"}),
             },
-            "quote": quote.model_dump(mode="json"),
+            "quote": quote.observation(),
             "position": {
                 "quantity": pos["quantity"],
                 "broker_held": broker_held,
@@ -692,6 +710,18 @@ class Core:
         }
         if not self.recovery.accepts_quote_after_rejection(row, quote, recovery_fence):
             return
+        clock = getattr(self.broker, "market_clock", None) if p.mode != "demo" else None
+        check_time = p.mode != "demo" and (clock is not None or getattr(self.broker, "clock_factory", None) is not None)
+        if clock is not None:
+            decision["market_clock"] = clock.status()
+
+        def time_guard():
+            check, _ = self.market_reading(p.mode)
+            if (not quote.fresh(check, p.quote_max_age, tick=market_tick(self.broker))
+                    or not self.calendar.is_open(check) or p.end_date < check.astimezone(TW).date()
+                    or check.astimezone(ET).date().isoformat() != today):
+                raise MarketTimeChanged("交易時段、日期或行情時效已變更，這筆未送出，繼續監控行情")
+
         expires_at = (
             min(quote.source_time, quote.received_time) + timedelta(seconds=p.quote_max_age)
             if recovery_fence else None
@@ -720,9 +750,12 @@ class Core:
             if p.mode == "live":
                 self.authorize_dispatch("create")
                 org, bid = self.broker.create(
-                    order, order["settlement_currency"], recovery_fence=recovery_fence, expires_at=expires_at
+                    order, order["settlement_currency"], recovery_fence=recovery_fence, expires_at=expires_at,
+                    **({"time_guard": time_guard} if check_time else {}),
                 )
             else:
+                if check_time:
+                    time_guard()
                 org, bid = self.paper(row["owner"]).create(order)
                 self.save_book(row["owner"])
             self.store.returned(order["id"], org, bid)
@@ -735,13 +768,18 @@ class Core:
             )
             if p.mode != "live":
                 # Existing orders already saw this update. Only match the newly created order.
-                self.paper(row["owner"]).quote(p.symbol, quote.price, fill_limit, only_org=org)
+                self.paper(row["owner"]).quote(p.symbol, quote.price, fill_limit, only_org=org, at=decision_now)
                 self.save_book(row["owner"])
             if not self.shutdown_requested.is_set():
                 self.sync_reports(row["owner"], p.mode, paper_pending_only=p.mode != "live")
-        except (ShutdownBeforeDispatch, RejectionDispatchChanged) as exc:
-            self.session_order_count -= 1
-            self.store.not_sent(order["id"])
+        except (ShutdownBeforeDispatch, RejectionDispatchChanged, MarketTimeChanged) as exc:
+            if p.mode == "live":
+                self.session_order_count -= 1
+            if isinstance(exc, MarketTimeChanged):
+                self.store.not_sent(order["id"], advance_cycle=True)
+                self.quote_warning(sid, str(exc))
+            else:
+                self.store.not_sent(order["id"])
             if isinstance(exc, RejectionDispatchChanged):
                 self.recovery.pause_after_rejection(sid, str(exc))
             self.audit.emit("effect_not_dispatched", order_id=order["id"], reason=str(exc))
@@ -761,6 +799,8 @@ class Core:
             recovered = self.recovery.missing_reports(local, reports)
             recovered_orgs = {r["broker_org"] for r in recovered}
             reports = [r for r in reports if r["broker_org"] not in recovered_orgs] + recovered
+            manual = self.store.manual_originals()
+            reports = [r for r in reports if (owner, r.get("symbol"), r.get("broker_org")) not in manual]
         for order in local:
             # PaperBroker.quote skips terminal orders. Keep their identities for ambiguity
             # checks, but don't replay them at every grid level. Reconciliation still scans all.
@@ -903,6 +943,7 @@ class Core:
         result = self.broker.order_diagnostics(p.symbol)
         local = self.store.orders(strategy_id)
         partition = [o for o in self.store.orders() if o["owner"] == row["owner"] and o["symbol"] == p.symbol]
+        manual = self.store.manual_originals()
         for report in result["rows"]:
             matches = [
                 o["id"]
@@ -911,7 +952,9 @@ class Core:
             ]
             report["local_orders"] = matches
             matched = next((o for o in partition if matches == [o["id"]]), None)
-            if matched:
+            if (row["owner"], p.symbol, report["orig_seqnum"]) in manual:
+                report["match"] = "manual_adjustment" if not matches else "conflict"
+            elif matched:
                 report["match"] = "matched" if compatible(matched, report) else "conflict"
                 if report["match"] == "matched" and matched["strategy_id"] != strategy_id:
                     report["match"] = "other_strategy"
@@ -946,7 +989,7 @@ class Core:
         )
         result["match_counts"] = {
             label: sum(r["match"] == label for r in result["rows"])
-            for label in ("matched", "other_strategy", "unmatched", "ambiguous", "conflict")
+            for label in ("matched", "other_strategy", "unmatched", "ambiguous", "conflict", "manual_adjustment")
         }
         result["saved"] = False
         with self.store.transaction():
@@ -1035,9 +1078,10 @@ class Core:
         if self.shutdown_requested.is_set():
             raise ShutdownBeforeDispatch("關閉已受理；本機未送出")
         action = grid_action(p, decimal(row["anchor"]), self.store.position(row["id"])["quantity"], q.price)
+        now, _ = self.market_reading()
         if (
-            not q.fresh(utcnow(), p.quote_max_age)
-            or not self.calendar.is_open(utcnow())
+            not q.fresh(now, p.quote_max_age, tick=market_tick(self.broker))
+            or not self.calendar.is_open(now)
             or p.quantity != order["quantity"]
             or action != (order["side"], decimal(order["price"]))
         ):
@@ -1132,11 +1176,15 @@ class Core:
             self.stage = "登入失敗；請核對 API 資格、憑證與帳密"
             raise ValueError(self.stage) from None
 
+    @staticmethod
+    def account_owner(account, broker_id):
+        return hashlib.sha256(f"production:US:{broker_id}:{account}".encode()).hexdigest()[:24]
+
     def cmd_select_account(self, account, broker_id):
         if self.owner:
             raise ValueError("單帳戶會話已選定，切換前請登出")
         self.broker.select(account, broker_id)
-        self.owner = hashlib.sha256(f"production:US:{broker_id}:{account}".encode()).hexdigest()[:24]
+        self.owner = self.account_owner(account, broker_id)
         self.stage = "正式帳戶已選定；實單尚未啟用"
         return {"selected": True}
 
@@ -1507,11 +1555,15 @@ class Core:
     def tick(self):
         if self.shutdown_requested.is_set():
             return
+        poll_clock = getattr(self.broker, "poll_clock", None)
+        if poll_clock is not None:
+            poll_clock()
+        clock = getattr(self.broker, "market_clock", None)
         self.audit.retry_pending()
         for row in self.store.strategies():
             if (
                 row["status"] == "active"
-                and date.fromisoformat(row["params"]["end_date"]) < utcnow().astimezone(TW).date()
+                and date.fromisoformat(row["params"]["end_date"]) < self.market_reading(row["mode"])[0].astimezone(TW).date()
             ):
                 self.cmd_stop(row["id"], False)
         if self.broker.disconnected.is_set() and getattr(self.broker, "api", None):
@@ -1563,9 +1615,13 @@ class Core:
                     ),
                     default=15,
                 )
-                if symbol in paper_symbols and self.calendar.is_open(utcnow()) and quote.fresh(utcnow(), max_age):
+                now, _ = self.market_reading()
+                if clock is not None:
+                    clock.observe(symbol, quote.source_time, quote.received_time, max_age)
+                if (symbol in paper_symbols and self.calendar.is_open(now)
+                        and quote.fresh(now, max_age, tick=market_tick(self.broker))):
                     book_owner = f"paper:{self.owner}"
-                    paper_completed = self.paper(book_owner).quote(symbol, quote.price)
+                    paper_completed = self.paper(book_owner).quote(symbol, quote.price, at=now)
                     self.save_book(book_owner)
                     self.sync_reports(book_owner, "paper", paper_pending_only=True)
             except AuditUnavailable:
@@ -1602,17 +1658,24 @@ class Core:
                 ages[symbol] = min(ages.get(symbol, 60), s["params"]["quote_max_age"])
         # Local calendar/session facts for read-only status explanations; no broker query.
         connected = bool(self.owner and not self.broker.disconnected.is_set())
+        clock = getattr(self.broker, "market_clock", None)
+        clock_status = clock.status() if clock is not None else None
+        if connected and clock_status is None and getattr(self.broker, "_next_clock_attempt", 0):
+            clock_status = {"state": "unavailable", "issue": "unavailable", "sources": 0}
         return {
             "audit_seq": audit_status["seq"],
             "audit_error": audit_status["error"],
             "ui_preferences": self.store.preferences(),
             "presentation_mode": next((r["presentation_mode"] for r in self.store.rows("SELECT presentation_mode FROM application_preferences WHERE id=1")), "desktop"),
             "live_preferences": self.store.live_preferences(self.owner),
+            "position_adjustment_supported": True,
+            "inventory_reduction_supported": True,
             "updated_at": utcnow().isoformat(),
             "stage": self.stage,
             "generation": self.generation,
             "broker_connected": connected,
-            "market_open": self.calendar.is_open(utcnow()) if connected else None,
+            "market_open": self.calendar.is_open(self.market_reading()[0]) if connected else None,
+            "market_clock": clock_status,
             "owner": self.owner,
             "accounts": self.broker.accounts,
             "selected": self.broker.selected,
@@ -1649,6 +1712,8 @@ class Core:
                 self.release_market()
                 self.broker.logout()
         finally:
+            if isinstance(self.broker, SuperPyBroker):
+                self.broker.stop_clock()
             self.store.close()
 
 

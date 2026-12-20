@@ -12,6 +12,7 @@ from .order_diagnostics import error_catalog, normalize_rows
 from .snapshot_transport import SnapshotTransport
 
 from ..models import ET, Quote, decimal, utcnow
+from ..market_clock import RETRY_SECONDS, MarketClock, market_now, market_sample, market_tick
 
 
 def field(value, key, default=None):
@@ -95,8 +96,11 @@ class RejectionDispatchChanged(ValueError):
 class SuperPyBroker:
     MAX_DEAL_IDENTITIES = 4096
 
-    def __init__(self, sdk=None, audit=None):
+    def __init__(self, sdk=None, audit=None, *, clock_factory=None):
         self.sdk = sdk
+        self.clock_factory = clock_factory
+        self.market_clock = None
+        self._next_clock_attempt = 0.
         self.audit = audit
         self.report_timezone = None
         self.callback_generation = 0
@@ -189,7 +193,7 @@ class SuperPyBroker:
         finally:
             stream.finish()
 
-    def invoke(self, operation, fn, *args, recovery_fence=None, expires_at=None, **kwargs):
+    def invoke(self, operation, fn, *args, recovery_fence=None, expires_at=None, time_guard=None, **kwargs):
         self.sdk_operation(operation)
         try:
             with self.audit.call("SDK." + operation) if self.audit else nullcontext():
@@ -197,6 +201,8 @@ class SuperPyBroker:
                     if operation == "SubOrder.create_order":
                         if recovery_fence is None:
                             self.authorize_dispatch("create")
+                            if time_guard is not None:
+                                time_guard()
                         else:
                             with self.connection_lock, self.dispatch_guard("create"):
                                 if (
@@ -205,7 +211,9 @@ class SuperPyBroker:
                                     or self.order_observation(kwargs["symbol"]) != recovery_fence["order_observation"]
                                 ):
                                     raise RejectionDispatchChanged("委託遭拒後的回報或券商會話已變更，請重新對帳")
-                                if expires_at is None or utcnow() > expires_at:
+                                if time_guard is not None:
+                                    time_guard()
+                                elif expires_at is None or market_now(self, utcnow()) > expires_at:
                                     raise RejectionDispatchChanged("委託遭拒後的送單行情已過期，請重新對帳")
                                 # Commit local SDK admission in the same order as callbacks and shutdown.
                                 # Release the lock before the SDK, which may call back synchronously.
@@ -259,6 +267,8 @@ class SuperPyBroker:
                     import kgisuperpy
 
                     self.sdk = kgisuperpy
+                    if self.clock_factory is None:
+                        self.clock_factory = MarketClock
                 with self.audit.call("SDK.login", simulation=False) if self.audit else nullcontext():
                     api = self.sdk.login(person_id, password, simulation=False)
             if len(stream.flags) != 3:
@@ -273,8 +283,11 @@ class SuperPyBroker:
             self.disconnected.clear()
             self.bind_disconnect()
             self.status(phase="select_account", message="登入成功，請選擇複委託帳戶")
+            self._next_clock_attempt = 0.
+            self.poll_clock()
             return self.accounts
         except Exception:
+            self.stop_clock()
             if api is not None and callable(getattr(api, "logout", None)):
                 try:
                     self.invoke("logout_failed_login", api.logout)
@@ -413,7 +426,9 @@ class SuperPyBroker:
             raise ValueError("查無該商品行情；請核對下單與行情代號")
         stamp = field(item, "timestamp")
         aware, naive = quote_time(stamp)
-        received = utcnow()
+        computer_received = utcnow()
+        received, basis = market_sample(self, computer_received)
+        tick = market_tick(self)
         updated = False
         identity = (generation, self.callback_generation)
         if identity != self.quote_generation:
@@ -423,13 +438,13 @@ class SuperPyBroker:
             previous = self.quote_observations.get(symbol)
             if previous and naive > previous[0]:
                 updated = True
-                self.quote_observations[symbol] = (naive, received, updated)
+                self.quote_observations[symbol] = (naive, received, updated, computer_received, tick, basis)
             elif previous and naive == previous[0]:
-                _, received, updated = previous
+                _, received, updated, computer_received, tick, basis = previous
             elif previous is None:
-                self.quote_observations[symbol] = (naive, received, False)
+                self.quote_observations[symbol] = (naive, received, False, computer_received, tick, basis)
             # No real timezone can make a multi-day-old wall date a current quote.
-            if abs((utcnow().date() - naive.date()).days) > 1:
+            if abs((market_now(self, utcnow()).date() - naive.date()).days) > 1:
                 updated = False
         return Quote(
             symbol=symbol,
@@ -438,11 +453,14 @@ class SuperPyBroker:
             raw_source_time=str(stamp),
             source_updated=updated,
             received_time=received,
+            received_tick=tick,
+            clock_basis=basis,
+            computer_received_time=computer_received if basis is not None else None,
             generation=generation,
             source="SuperPy USData",
         )
 
-    def create(self, order, currency, *, recovery_fence=None, expires_at=None):
+    def create(self, order, currency, *, recovery_fence=None, expires_at=None, time_guard=None):
         try:
             self.require_selected()
         except ValueError as exc:
@@ -464,6 +482,7 @@ class SuperPyBroker:
             self.api.SubOrder.create_order,
             recovery_fence=recovery_fence,
             expires_at=expires_at,
+            time_guard=time_guard,
             action=self.sdk.Action.Buy if order["side"] == "buy" else self.sdk.Action.Sell,
             symbol=order["symbol"],
             qty=order["quantity"],
@@ -677,6 +696,29 @@ class SuperPyBroker:
             total += qty
         return int(total)
 
+    def poll_clock(self):
+        """Time synchronization is optional. Its worker never owns the login session."""
+        if self.api is None:
+            return
+        if self.market_clock is None and (self.clock_factory is None or time.monotonic() < self._next_clock_attempt):
+            return
+        try:
+            if self.market_clock is None:
+                self.market_clock = self.clock_factory()
+            self.market_clock.poll()
+            self._next_clock_attempt = 0.
+        except Exception:
+            self.stop_clock()
+            self._next_clock_attempt = time.monotonic() + RETRY_SECONDS
+
+    def stop_clock(self):
+        clock, self.market_clock = self.market_clock, None
+        if clock is not None:
+            try:
+                clock.close()
+            except Exception:
+                pass  # A retired worker has no access to the account or its successor.
+
     def logout(self):
         # A failed logout retains the session so it cannot be presented as complete.
         self.status(phase="logging_out", message="正在登出券商")
@@ -687,6 +729,7 @@ class SuperPyBroker:
             except Exception:
                 self.status(phase="logout_failed", message="登出未完成，保留會話供查核")
                 raise
+        self.stop_clock()
         self.reset_order_session()
         self.api = None
         self.callback_generation += 1

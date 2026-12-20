@@ -84,6 +84,9 @@ class Quote(BaseModel):
     raw_source_time: str | None = None
     source_updated: bool = False
     received_time: datetime
+    clock_basis: int | None = Field(default=None, exclude=True)
+    received_tick: float | None = Field(default=None, exclude=True)
+    computer_received_time: datetime | None = Field(default=None, exclude=True)
     generation: int
     source: str
 
@@ -96,10 +99,20 @@ class Quote(BaseModel):
             raise ValueError("行情時間缺少時區")
         return value
 
-    def fresh(self, now: datetime, age: int):
+    def fresh(self, now: datetime, age: int, *, tick=None):
+        if tick is not None and self.received_tick is not None:
+            recent = 0 <= tick - self.received_tick <= age
+        else:
+            recent = -2 <= (now - self.received_time).total_seconds() <= age
         if self.source_time is None:
-            return self.source_updated and -2 <= (now - self.received_time).total_seconds() <= age
-        return all(-2 <= (now - t).total_seconds() <= age for t in (self.source_time, self.received_time))
+            return recent and self.source_updated
+        return recent and -2 <= (now - self.source_time).total_seconds() <= age
+
+    def observation(self):
+        data = self.model_dump(mode="json")
+        if self.computer_received_time is not None:
+            data["computer_received_time"] = self.computer_received_time.isoformat()
+        return data
 
 
 def grid_action(params: StrategyInput, anchor: Decimal, inventory: int, price: Decimal):

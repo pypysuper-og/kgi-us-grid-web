@@ -4,7 +4,7 @@ from copy import deepcopy
 import time
 import uuid
 
-from .models import TERMINAL, utcnow
+from .models import TERMINAL
 from .recovery import digest
 from .storage import encode
 
@@ -45,7 +45,7 @@ class SimulationExit:
         view = {"strategy_id": strategy_id, "name": params.name, "symbol": params.symbol,
                 "owner": row["owner"], "mode": params.mode, "quantity": position["quantity"],
                 "cost": position["cost"], "quantity_after": 0, "book_before": held,
-                "book_after": held - position["quantity"], "checked_at": utcnow().isoformat()}
+                "book_after": held - position["quantity"], "checked_at": c.market_reading(params.mode)[0].isoformat()}
         return digest(local), view, book
 
     def command(self, strategy_id, confirm=False, version=None, operation_id=None):
@@ -73,20 +73,23 @@ class SimulationExit:
         if current != plan["fingerprint"]:
             raise ValueError("策略、部位、成本或模擬帳本已變更，請重新預覽")
         c.audit.require_writable()
+        completed, clock = c.store.ledger_time(view["mode"])
         receipt = {**view, "operation_id": operation_id, "version": version, "applied": True,
-                   "already_applied": False, "completed_at": utcnow().isoformat()}
+                   "already_applied": False, "completed_at": completed}
         book["positions"][view["symbol"]] = view["book_after"]
         with c.store.transaction():
             final, _, _ = self.inspect(strategy_id)
             if final != current:
                 raise ValueError("確認前模擬部位已變更，請重新預覽")
+            realized = c.store.position(strategy_id)["realized"]
             c.store.db.execute("INSERT INTO ledger_entries(strategy_id,kind,data,time) VALUES(?,?,?,?)",
-                               (strategy_id, "simulation_exit", encode({**receipt, "receipt": receipt}), receipt["completed_at"]))
+                               (strategy_id, "simulation_exit", encode({**receipt, "receipt": receipt, **clock}), completed))
             c.store.db.execute("INSERT INTO broker_snapshots(owner,data,time) VALUES(?,?,?)",
                                (view["owner"], encode({"paper_book": book}), receipt["completed_at"]))
             c.store.db.execute("UPDATE strategies SET status='archived',reconciled=0,reason='已結束模擬並封存；歷史保留' WHERE id=?", (strategy_id,))
             c.store.event("simulation_exit", f"已結束 {view['quantity']} 股模擬部位並封存；未產生成交或損益", strategy_id)
-            if c.store.position(strategy_id)["quantity"] != 0:
+            after = c.store.position(strategy_id)
+            if after["quantity"] != 0 or after["realized"] != realized:
                 raise ValueError("模擬結束投影核對失敗，整批未寫入")
         c.paper(view["owner"]).book = book
         c.quotes.pop(strategy_id, None)

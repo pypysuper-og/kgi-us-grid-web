@@ -28,6 +28,10 @@ function renderNotice(){
 async function request(url,options={}){let response;try{response=await fetch(url,{...options,headers:{"Content-Type":"application/json","X-Grid-Token":token,...options.headers}});}catch{throw Error("引擎暫時無回應；請查核狀態，不要重送交易");}if(!response.ok){const data=await response.json().catch(()=>({}));throw Error(typeof data.detail==="string"?data.detail:"輸入或操作不符合條件");}return response.json();}
 function beginActivity(action,payload){
  const actions={inventory_handoff:[payload.confirm?"正在重驗並交接部位，完成後保持暫停":"正在查核交接的庫存、委託與成本","inventory-handoff-dialog"],inventory_handoff_status:["正在查詢本次交接結果","inventory-handoff-dialog"],strategy_export:["正在整理策略參數檔","strategy-transfer-dialog"],strategy_import:[payload.apply?"正在建立所選策略（保持暫停）":"正在檢查策略檔案","strategy-transfer-dialog"],lookup:[`正在查核 ${payload.symbol} 商品、取得行情與確認訂閱`,"editor-market","#market-refresh"],preview:["正在計算網格預覽","strategy-form","#preview"],create:["正在儲存策略","strategy-form"],edit:["正在儲存策略變更","strategy-form"],login:["正在登入券商，等待驗證結果","login-dialog"],select_account:["正在初始化所選帳戶","login-dialog"],reconnect:["正在安排重新連線","login-dialog"],live_control:["正在更新本次實單設定","live-dialog","#live-form button[type=submit],#live-disable"],reconcile:["正在核對委託、成交與庫存"],recovery_takeover:["正在準備委託與部位查核，完成後接續下一步",$("recovery-dialog").open?"recovery-dialog":undefined,"#monitor-all-start,#recovery-refresh,#recovery-timezone,#recovery-confirm"],recovery_preview:["正在向券商讀取委託、成交與庫存","recovery-dialog","#monitor-all-start,#recovery-refresh,#recovery-timezone"],recovery_confirm:["正在重新核對庫存並套用確認結果","recovery-dialog","#recovery-refresh,#recovery-timezone,[data-recovery-order]"],order_diagnostics:["正在查詢券商委託報表","order-diagnostics-dialog"],order_evidence:["正在讀取送單依據","order-diagnostics-dialog"],start:["正在確認策略並啟動監控","action-dialog"],retry_order:["正在查核並提交新的委託","action-dialog"],backup:["正在建立與驗證帳本備份"]};
+ actions.position_adjustment=[payload.align?
+  (payload.confirm?"正在核對委託與最新持股，完成後保持暫停":"正在查詢券商持股"):
+  (payload.confirm?"正在重驗庫存與成交，確認補登結果":"正在查核券商持股、當日委託與成交"),"adjustment-dialog"];
+ actions.position_adjustment_status=["正在查詢本次調整結果","adjustment-dialog"];
  const info=actions[action];if(!info)return ()=>{};
  const [message,targetId,selectors]=info,target=targetId?$(targetId):document.body;
  let slot=target.querySelector(":scope > .operation-status");
@@ -53,7 +57,7 @@ function strategy(){return state?.strategies.find(s=>s.id===selected);}
 function position(sid){return state?.report.rows.find(p=>p.strategy_id===sid);}
 function settlementLabel(value){return value==="TWD"?"TWD 台幣":value==="MUT"?"MUT 外幣":"未知";}
 function canRetry(s,o){const orders=state.orders.filter(x=>x.strategy_id===s.id);return s.mode==="live"&&s.status==="paused"&&o?.id===orders.at(-1)?.id&&o?.status==="rejected"&&!o.unknown&&!o.filled&&!orders.some(x=>!terminal.has(x.status)||x.unknown);}
-function defaultParams(){const d=new Date();d.setDate(d.getDate()+30);return {name:"AAPL 雙邊網格",symbol:"AAPL",mode:"demo",direction:"both",start_price:"100",gap:"2",gap_unit:"amount",quantity:10,min_inventory:0,initial_inventory:0,max_inventory:null,initial_cost:null,opening_confirmed:false,lower_price:"80",upper_price:"120",max_order_value:null,daily_buy_limit:null,currency:"MUT",end_date:d.toISOString().slice(0,10),quote_max_age:15,pause_buys_below_lower:false};}
+function defaultParams(){const d=new Date();d.setDate(d.getDate()+30);return {name:"DEMO-01 示意網格",symbol:"DEMO-01",mode:"demo",direction:"both",start_price:"100",gap:"2",gap_unit:"amount",quantity:10,min_inventory:0,initial_inventory:0,max_inventory:null,initial_cost:null,opening_confirmed:false,lower_price:"80",upper_price:"120",max_order_value:null,daily_buy_limit:null,currency:"MUT",end_date:d.toISOString().slice(0,10),quote_max_age:15,pause_buys_below_lower:false};}
 async function takeOverRecovery(s){if(s&&state?.recovery_status!==undefined)await command("recovery_takeover",{strategy_ids:[s.id]});}
 function openStrategy(s=null){return safe(async()=>{await takeOverRecovery(s);openGridEditor(s);});}
 
@@ -108,7 +112,10 @@ function renderStrategies(){
      actions.append(button("異常說明",()=>showHelp("system")));
      if(["retry_wait","checking","connection_wait"].includes(system.state))actions.append(button("停止自動恢復",()=>safe(()=>command("recovery_takeover",{strategy_ids:[s.id]}))));
     }
-    actions.append(button(s.mode==="live"?"只對帳":"對帳",()=>safe(()=>reconcile(s))),button("編輯",()=>openStrategy(s)));
+    actions.append(button(s.mode==="live"?"只對帳":"對帳",()=>safe(()=>reconcile(s))));
+    if(s.mode==="live"&&s.status==="paused"&&state.position_adjustment_supported)
+     actions.append(button("部位調整",()=>openPositionAdjustment(s)));
+    actions.append(button("編輯",()=>openStrategy(s)));
     if((p?.quantity??0)>0)actions.append(button("交接部位",()=>openInventoryHandoff(s)));
     actions.append(button("封存",()=>s.mode!=="live"&&(p?.quantity??0)>0?openSimulationExit(s):actionDialog("封存策略","僅無部位、無在途委託且已停止的策略可封存。正式持股可先交接給其他策略；歷史仍保留。",[{text:"確認封存",fn:()=>command("archive",{strategy_id:s.id})}])));
    }
@@ -150,7 +157,7 @@ function renderSettings(){
 function renderDetail(){
  const s=strategy(),body=$("detail"),ownOrders=state.orders.filter(o=>o.strategy_id===s?.id),identity=JSON.stringify([s?.id,tab]);
  const relevant=["orders","fills","events"].includes(tab)?null:tab==="pnl"?[position(s?.id),state.report.version,reportSelection.get(s?.id)]:null;
- const key=JSON.stringify([identity,s?.params,s?.anchor,position(s?.id)?.quantity,relevant]);
+ const key=JSON.stringify([identity,s?.params,s?.anchor,position(s?.id)?.quantity,position(s?.id)?.manual_count,relevant]);
  const focused=body._detailIdentity===identity&&body.contains(document.activeElement)&&document.activeElement.matches("input,select,textarea");
  if(body._detailKey!==key&&!focused){
   const top=body.scrollTop,left=body.scrollLeft;buildDetail();
@@ -159,6 +166,7 @@ function renderDetail(){
  }
  if(s){
   if(["orders","fills","events"].includes(tab))refreshHistory(s,tab);
+  if(tab==="fills"&&position(s.id)?.manual_count)refreshHistory(s,"adjustments");
   const summary=body.querySelector(":scope > .strategy-summary");if(summary)WorkspaceView.updateSummary(summary,WorkspaceView.describeStrategy(s,state,Date.now(),!!backendError));
   const chart=body.querySelector(".live-grid");if(chart)WorkspaceView.drawGrid(chart,WorkspaceView.gridModel(s.params,s.anchor,position(s.id)?.quantity??0),WorkspaceView.displayQuote(s,state),WorkspaceView.pendingOrders(s,state));
  }
@@ -176,10 +184,20 @@ else if(tab==="orders"){
  if(s.mode==="live")body.append(button("查詢券商委託",()=>openOrderDiagnostics(s)));
  buildHistory(body,s,"orders");
 }
-else if(tab==="fills"){buildHistory(body,s,"fills");body.append(el("p","只呈現已確認成交。來源時間與接收時間分開顯示；金額以 USD 計算。","help"));}
+else if(tab==="fills"){
+ if(p?.manual_count){
+  body.append(el("h3",`手動補登 · ${p.manual_count} 筆`));
+  buildHistory(body,s,"adjustments");
+  body.append(el("h3","網格委託成交"));
+ }
+ buildHistory(body,s,"fills");body.append(el("p","只呈現已確認成交。來源時間與接收時間分開顯示；金額以 USD 計算。","help"));
+}
 else if(tab==="pnl"){renderPnl(body,s,p);}
 else{buildHistory(body,s,"events");}}
 function historyTable(s,kind,rows){
+ if(kind==="adjustments")return table(["成交時間（台灣）","方向","股數","成交價 USD","費用 USD","結算方式","外部單號","補登時間"],rows.flatMap(r=>r.trades.map(t=>[
+  adjustmentTime(t.time),t.side==="buy"?"買進":"賣出",t.quantity,t.price,t.fee??"待核對",settlementLabel(t.settlement_currency),t.reference||"未填",timeLabel(r.time)
+ ])));
  if(kind==="fills"){
   const simulated=s.mode==="demo"||s.mode==="paper";
   const prices=simulated?["委託限價","模擬成交價"]:[];
@@ -219,10 +237,20 @@ function renderEngineStatus(){
  const failed=!!(backendError||state?.fault);
  $("connection").textContent=backendError?"引擎無回應":state?.fault?"引擎需檢查":state?"引擎已準備":"引擎準備中";
  $("connection").className="pill"+(failed?" bad":"");
+ const badge=$("market-clock"),detail=$("clock-detail");
+ const label=failed?null:WorkspaceView.clockLabel(state?.market_clock);
+ badge.hidden=detail.hidden=!label;
+ if(label){
+  badge.className="pill "+label.tone;
+  WorkspaceView.setText(badge,label.short);
+  badge.title=label.detail;
+  WorkspaceView.setText(detail,label.detail);
+ }
 }
 function render(){if(typeof loadLayout==="function")loadLayout(state.ui_preferences);const live=state.strategies.filter(s=>s.status!=="archived");$("metric-active").textContent=live.filter(s=>s.status==="active").length;$("metric-orders").textContent=state.orders.filter(o=>!terminal.has(o.status)||o.unknown).length;$("metric-holdings").textContent=state.report.rows.reduce((v,r)=>v+r.quantity,0);renderWorkbenchUX();renderNotice();renderEngineStatus();$("freshness").textContent="最近更新 "+timeLabel(state.updated_at);const visible=visibleStrategies();if(!visible.some(s=>s.id===selected))selected=visible[0]?.id||null;renderStrategies();renderDetail();renderAccounts();renderEditorMarket();}
 async function refresh(){if(pollBusy||closed)return;pollBusy=true;try{state=await request("/api/state");backendError="";render();}catch(e){backendError=e.message;renderEngineStatus();renderNotice();if(state){renderStrategies();renderDetail();renderEditorMarket();}}finally{pollBusy=false;}}
 const HELP={
+ adjustment:["手動買賣後如何調整",["手動賣出後，只想讓網格股數符合庫存，按「部位調整」，看過前後股數後按「確認減少」。這不會新增成交或改變已實現損益。","如果要記入買進成本或賣出損益，改按「補登買賣明細」。同一筆賣出只處理一次。","兩種調整都不會送單，完成後策略保持暫停。要恢復監控，請先按「只對帳」。"]],
  system:["系統異常與自動恢復",["「系統異常」表示程式處理發生錯誤，例如記憶體不足；它與庫存差異或券商拒單分開顯示。先看策略列的原因與下一次查核時間。","可恢復異常會暫停該策略，沿用原帳戶與剩餘額度查核委託及庫存，通過後恢復原監控，不重送既有委託。自動查核採指數退避：1、2、4、8秒起，最高每300秒一次，無重試次數上限；畫面顯示實際已開始的重試次數。","可按「停止自動恢復」接手；開啟對帳、查單、編輯或停止也會取消背景恢復。只看異常說明不會取消。人工接手只取消排程、保留次數；自動或手動恢復監控成功後停止重試並歸零，日誌保留故障識別、每次結果及恢復前累計次數。","未知委託仍須先查原單；先排除系統原因，再對帳及啟動。登出或重啟不延續自動恢復授權；舊紀錄未保存類型時顯示原因未記錄，不猜測拒單或記憶體不足。"]],
  orderLimit:["送單筆數限制",["這是進階選用的本程式實單額度；留空不啟用。所有正式策略共用，買單與賣單每次進入送單流程各計1筆。查詢、撤單、離線與行情模擬不計。","已嘗試送單即佔用額度；被拒、結果未明或之後撤銷也不退回。重新送出新委託另計1筆。買1筆再賣1筆，共2筆。","填20並啟用，表示從現在起最多再嘗試20筆；重新設定會將剩餘額度改為20，不是加在原本剩餘額度上。這不是每日自動重置的限制。","用完後，下一次觸發新單的策略會暫停，已送出的委託仍會追蹤，不會自動撤單或平倉。可調整或清空額度後重新確認並啟動暫停策略；設定不會自動啟動策略。","已選用的金額上限與持股限制分別生效。程式重啟後不沿用實單授權，需重新確認。"]],
  overview:["工作台怎麼用",["啟動期間再次雙擊相同入口可帶回進度視窗。首次開啟舊帳本會自動建立索引。「啟動詳情」顯示目前進度及逾時的步驟，引擎載入後可隱藏視窗。","頂端「引擎已準備」表示工作台引擎可以回應；券商登入與帳戶連線另看右側標示。「引擎需檢查」請看錯誤提示；「引擎無回應」時目前操作結果仍須核對。","按「新增網格」自行選擇模式，可用逐步精靈完成參數與預覽，再另行啟動。所有策略都需要另按啟動，儲存不會執行交易。","桌面左側是策略與設定，右側用分頁查看規劃、委託、成交、成本與事件。窄畫面用「策略與設定／規劃與紀錄」切換。主畫面固定，長資料在區塊內捲動。","「更多功能 → 離線行情」開啟測試小視窗；上方「功能說明」可閱讀完整手冊，各區「？」可連到對應主題。關閉後回到原工作台。","關閉瀏覽器不會停止後端。離開前請停止策略，或用「結束程式」選擇未成交單的處理方式。"]],

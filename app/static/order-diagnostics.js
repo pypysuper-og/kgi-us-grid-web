@@ -25,7 +25,7 @@ async function openOrderDiagnostics(s,refresh=true,snapshotId=null){
   for(const r of result.rows){
    const card=el("section",undefined,"order-report-card");
    card.append(el("h3",`${r.symbol} · ${r.BuySell||"方向未提供"} · ${r.sales_status||r.sales_label}（${r.sales_status_code||"無狀態碼"}）`));
-   card.append(table(["原始序號","委託序號","正式單號","與本地帳本關係"],[[r.orig_seqnum||"未提供",r.seqnum||"未提供",r.orderno||"未提供",{matched:"識別相符（查詢不改帳）",other_strategy:"已歸屬此帳戶的其他策略",unmatched:"未配對／可能為外部委託",ambiguous:"多筆相符，需人工核對",conflict:"識別相符但參數缺漏或不符，需核對"}[r.match]]]));
+   card.append(table(["原始序號","委託序號","正式單號","與本地帳本關係"],[[r.orig_seqnum||"未提供",r.seqnum||"未提供",r.orderno||"未提供",{matched:"識別相符（查詢不改帳）",manual_adjustment:"已透過部位調整補登，請勿重複入帳",other_strategy:"已歸屬此帳戶的其他策略",unmatched:"未配對／可能為外部委託",ambiguous:"多筆相符，需人工核對",conflict:"識別相符但參數缺漏或不符，需核對"}[r.match]]]));
    if(r.pairing)card.append(el("p",`配對來源：${r.pairing.basis==="manual"?"人工確認；不能當成原始送單識別證明":r.pairing.basis==="identity"?"已核對識別":"舊紀錄未註明"}。本地建立 ${timeLabel(r.pairing.local_created_at)}；配對確認 ${timeLabel(r.pairing.confirmed_at)}。`,"notice"));
    card.append(el("p",`委託 ${r.qty||"未知"} 股 × ${r.price||"未知"}；成交 ${r.exe_qty||"未知"} 股，均價 ${r.exe_avg_price||"未知"}；${r.exe_label}（${r.exe_status_code||"無狀態碼"}）`));
    const code=r.order_err_code?.trim(),reportedReason=r.order_err_msg?.trim();

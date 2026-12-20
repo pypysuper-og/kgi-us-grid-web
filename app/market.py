@@ -6,6 +6,7 @@ import threading
 from .brokers.snapshot_transport import SnapshotInterrupted
 from .brokers.superpy import enum_name, field, source_time, quote_time
 from .models import decimal, utcnow
+from .market_clock import market_now, market_sample, market_tick
 
 
 class MarketWatch:
@@ -44,11 +45,16 @@ class MarketWatch:
                 or self.broker.disconnected.is_set()
             ):
                 return
+            local = utcnow()
+            received, basis = market_sample(self.broker, local)
             incoming = {
                 "close": field(data, "close"),
                 "timestamp": field(data, "datetime"),
                 "volume": field(data, "volume"),
-                "received": utcnow(),
+                "received": received,
+                "local": local,
+                "basis": basis,
+                "tick": market_tick(self.broker),
             }
             pending = self.pending.get(symbol)
             if pending:
@@ -137,7 +143,7 @@ class MarketWatch:
             "status": "subscribing",
             "quote": None,
             "requested": False,
-            "requested_at": utcnow().isoformat(),
+            "requested_at": market_now(self.broker, utcnow()).isoformat(),
         }
         self.entries[symbol] = entry
         self.emit("validated", symbol=symbol)
@@ -149,7 +155,10 @@ class MarketWatch:
                 data = snapshots(symbol)
             raw = data.get(symbol) if isinstance(data, dict) else None
             if raw is not None:
-                self.accept(symbol, field(raw, "close"), field(raw, "timestamp"), utcnow(), "snapshot")
+                local = utcnow()
+                received, basis = market_sample(self.broker, local)
+                self.accept(symbol, field(raw, "close"), field(raw, "timestamp"), received, "snapshot",
+                            basis, local, market_tick(self.broker))
         except SnapshotInterrupted:
             entry.update(status="unavailable", message="關閉已受理；已結束行情等待")
             raise
@@ -167,7 +176,7 @@ class MarketWatch:
             self.broker.invoke("USQuote.subscribe_tick", self.channel.subscribe_tick, symbol)
         entry["status"] = "waiting" if key in self.keys() else "subscribing"
 
-    def accept(self, symbol, price, stamp, received, kind):
+    def accept(self, symbol, price, stamp, received, kind, basis=None, local=None, tick=None):
         entry = self.entries[symbol]
         price = decimal(price)
         if price <= 0:
@@ -184,11 +193,16 @@ class MarketWatch:
         # A zero-volume update must not replace the last actual trade with a reference.
         if old and old["kind"] == "trade" and kind != "trade":
             return
+        clock = getattr(self.broker, "market_clock", None)
+        if clock is not None and kind != "reference":
+            clock.observe(symbol, parsed, received)
+        entry["received_tick"] = tick
         entry["quote"] = {
             "price": str(price),
             "source_time": zoned,
             "raw_time": str(stamp)[:64],
             "received_time": received.isoformat(),
+            **({"computer_received_time": local.isoformat()} if basis is not None else {}),
             "kind": kind,
             "source": "SuperPy USData 快照" if kind == "snapshot" else "SuperPy USQuote Tick",
         }
@@ -267,7 +281,8 @@ class MarketWatch:
                 if volume < 0:
                     raise ValueError("無效成交量")
                 kind = "trade" if volume > 0 else "reference"
-                self.accept(symbol, raw["close"], raw["timestamp"], raw["received"], kind)
+                self.accept(symbol, raw["close"], raw["timestamp"], raw["received"], kind,
+                            raw.get("basis"), raw.get("local"), raw.get("tick"))
                 self.entries[symbol]["status"] = "receiving"
             except (ValueError, TypeError, ArithmeticError):
                 self.entries[symbol]["status"] = "error"
@@ -275,7 +290,10 @@ class MarketWatch:
 
     def snapshot(self, max_ages=None):
         result = deepcopy(self.entries)
+        now = market_now(self.broker, utcnow())
+        tick = market_tick(self.broker)
         for symbol, entry in result.items():
+            received_tick = entry.pop("received_tick", None)
             quote = entry.get("quote")
             if self.broker.disconnected.is_set():
                 entry["status"] = "disconnected"
@@ -283,11 +301,11 @@ class MarketWatch:
                 if not quote["source_time"]:
                     entry["status"] = "time_unverified"
                 else:
-                    age = (utcnow() - source_time(quote["source_time"])).total_seconds()
-                    receive_age = (utcnow() - source_time(quote["received_time"])).total_seconds()
-                    if not -2 <= age <= (max_ages or {}).get(symbol, 15) or receive_age > (
-                        max_ages or {}
-                    ).get(symbol, 15):
+                    age = (now - source_time(quote["source_time"])).total_seconds()
+                    receive_age = ((now - source_time(quote["received_time"])).total_seconds()
+                                   if received_tick is None else tick - received_tick)
+                    limit = (max_ages or {}).get(symbol, 15)
+                    if not (-2 <= age <= limit and -2 <= receive_age <= limit):
                         entry["status"] = "stale"
                     elif quote["kind"] == "trade":
                         entry["status"] = "live"

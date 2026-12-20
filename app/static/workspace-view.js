@@ -64,7 +64,26 @@ const WorkspaceView = (() => {
   const detail=s.reason==="委託遭拒：未取得原因，請查詢券商委託"?"本機尚未取得拒單代碼及原因。請用「查單」核對。":s.reason;
   return result("reconcile","券商拒單，策略已暫停",recorded+" "+detail,"warning");
  }
+ function marketNow(state,now=Date.now()){
+  const delta=state?.market_clock?.correction_seconds;
+  return now+(Number.isFinite(delta)?delta*1000:0);
+ }
+ function clockLabel(c){
+  if(!c)return null;
+  const issues={checking:"正在比對公開時間來源",unavailable:"無法取得足夠的時間樣本",disagreement:"時間來源不一致",out_of_range:"與電腦時差超過 60 秒",expired:"上次校時已過期"};
+  const synced=c.state==="synced",held=c.state==="holdover",offset=c.correction_seconds;
+  if((synced||held)&&Number.isFinite(offset)){
+   const seconds=(offset>0?"+":"")+offset.toFixed(3)+" 秒";
+   const ago=c.age_seconds<60?"不到 1 分鐘前":Math.floor(c.age_seconds/60)+" 分鐘前";
+   const note=held?(issues[c.issue]||"本次校時未成功")+"，沿用上次結果，最多 2 小時。":"";
+   return {short:held?"沿用上次校時":"已校時",tone:held?"warn":"",
+    detail:note+"行情時間校正 "+seconds+"，"+c.sources+" 個來源一致，上次成功於 "+ago+"。只調整工作台，不改 Windows 時鐘。"};
+  }
+  return {short:c.state==="checking"?"校時中":"使用電腦時間",tone:c.state==="checking"?"neutral":"warn",
+   detail:(issues[c.state]||"尚無有效的校時結果")+"，目前使用電腦時間。"+(c.state==="checking"?"":"請確認電腦日期與時間，工作台會自動重試。")};
+ }
  function describeStrategy(s,state,now=Date.now(),backendLost=false) {
+  if(s.mode!=="demo")now=marketNow(state,now);
   const p=s.params,position=(state.report?.rows||[]).find(r=>r.strategy_id===s.id),grid=gridModel(p,s.anchor,position?.quantity??p.initial_inventory);
   const pending=pendingOrders(s,state),engine=state.quotes?.[s.id];
   const recoveryState=state.recovery_status?.[s.id];
@@ -185,6 +204,6 @@ const WorkspaceView = (() => {
   return items;
  }
  function pollingDelays(hidden,loginBusy,diagnosticOpen){return hidden?{state:5000,diagnostics:5000}:{state:1200,diagnostics:loginBusy||diagnosticOpen?500:3000};}
- return {gridModel,pendingOrders,systemStatus,displayQuote,describeStrategy,setText,summaryNode,updateSummary,drawGrid,attentionItems,pollingDelays};
+ return {gridModel,pendingOrders,systemStatus,displayQuote,describeStrategy,marketNow,clockLabel,setText,summaryNode,updateSummary,drawGrid,attentionItems,pollingDelays};
 })();
 if(typeof module!=="undefined")module.exports=WorkspaceView;

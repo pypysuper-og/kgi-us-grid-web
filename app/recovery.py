@@ -11,6 +11,7 @@ from datetime import timedelta
 from .brokers.order_diagnostics import error_catalog, normalize_rows, report_matches, text as report_text
 from .brokers.superpy import shares, source_time
 from .models import ET, TERMINAL, TW, decimal, utcnow
+from .market_clock import market_now, market_sample, market_tick
 from .storage import encode
 
 
@@ -18,6 +19,11 @@ def digest(value):
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, default=str, ensure_ascii=False).encode()
     ).hexdigest()
+
+
+def report_identity(report):
+    """Identify a previously seen order without storing its trade details."""
+    return digest([report.get(k) for k in ("symbol", "orig_seqnum", "orderno", "create_time")])
 
 
 def side(value):
@@ -138,7 +144,7 @@ class Recovery:
 
     def schedule_retry(self, sid, now):
         state = self.states[sid]
-        current_time = utcnow()
+        current_time = market_now(self.core.broker, utcnow())
         market_check = state.get("next_market_check") if state.get("origin") == "rejection" else None
         if market_check:
             retry_at = source_time(market_check)
@@ -184,7 +190,7 @@ class Recovery:
         if action == "inventory_handoff":
             return [payload[key] for key in ("source_id", "target_id")
                     if isinstance(payload.get(key), str) and payload[key]]
-        if action in {"start", "stop", "edit", "archive", "reconcile", "order_diagnostics", "opening_cost", "simulation_exit"}:
+        if action in {"start", "stop", "edit", "archive", "reconcile", "order_diagnostics", "opening_cost", "simulation_exit", "position_adjustment"}:
             return [payload["strategy_id"]] if payload.get("strategy_id") else []
         if action in {"retry_order", "fee"}:
             return [o["strategy_id"] for o in orders if o["id"] == payload.get("order_id")]
@@ -259,9 +265,11 @@ class Recovery:
             }
         c.reconnect_resume["strategies"][sid] = saved
         message = "委託遭拒：正在按原始委託序號查詢券商回報"
+        detected, basis = market_sample(c.broker, utcnow())
         self.states[sid] = {
             "origin": "rejection", "state": "checking", "attempt": 0, "cause": "委託遭拒",
-            "order_id": order["id"], "detected_at": utcnow().isoformat(), "message": message,
+            "order_id": order["id"], "detected_at": detected.isoformat(), "message": message,
+            "detected_tick": market_tick(c.broker), "detected_basis": basis,
             "order_observation": order_observation,
         }
         self.retry_due[sid] = time.monotonic()
@@ -330,7 +338,18 @@ class Recovery:
         }:
             raise ValueError("此原因目前無法自動驗證已解除。請先處理原因，再對帳。")
         detected = source_time(state["detected_at"])
-        now = utcnow()
+        tick = market_tick(c.broker)
+        now, basis = market_sample(c.broker, utcnow())
+        if basis is not None and state.get("detected_basis") is None and "detected_tick" in state:
+            # The first sync may have corrected a fast PC since detection. Keep
+            # the recorded time, and check both events against the same clock.
+            detected = now - timedelta(seconds=tick - state["detected_tick"])
+            check["calibrated_detection"] = detected.isoformat()
+        elif (basis is None and state.get("detected_basis") is not None
+              and tick >= state["detected_tick"] and now < detected):
+            # On fallback a slow PC may still precede a verified closed-session
+            # observation. It can schedule the next opening but cannot start early.
+            now = detected
         if now < detected or c.calendar.is_open(detected):
             raise ValueError("未能證實拒單時美股正常盤已結束，請查單")
         if not c.calendar.is_open(now):
@@ -384,8 +403,22 @@ class Recovery:
         ):
             self.pause_after_rejection(sid, "委託遭拒後的回報或券商會話已變更，請重新對帳")
             return False
+        tick = market_tick(c.broker)
+        now, basis = c.market_reading()
         started = source_time(fence["after"])
-        if quote.source_time is None or min(quote.received_time, quote.source_time) <= started:
+        after_tick = fence.get("after_tick")
+        if after_tick is not None and quote.received_tick is not None:
+            # The receipt and commit share a process clock even across a UTC correction.
+            arrived = quote.received_tick > after_tick
+            if fence["clock_basis"] != basis or basis is None:
+                started = now - timedelta(seconds=max(0., tick - after_tick))
+        elif fence["clock_basis"] != basis:
+            # Older observations lack a comparable elapsed-time reading.
+            fence.update(after=now.isoformat(), clock_basis=basis, after_tick=market_tick(c.broker))
+            arrived = False
+        else:
+            arrived = quote.clock_basis == basis and quote.received_time > started
+        if not arrived or quote.source_time is None or quote.source_time <= started:
             c.quote_warning(sid, "拒單查核已完成，等待恢復後具有可確認來源時間的新行情")
             return False
         return True
@@ -539,7 +572,17 @@ class Recovery:
         if not c.reconnect_resume or c.broker.disconnected.is_set() or c.closing or c.fault:
             return
         observed_at = time.monotonic() if now is None else now
-        due = [sid for sid, deadline in self.retry_due.items() if deadline <= observed_at]
+        due = []
+        for sid, deadline in self.retry_due.items():
+            # An opening is a market instant, not a fixed delay from the first
+            # check. Corrections must neither consume the recheck early nor stall it.
+            state = self.states.get(sid, {})
+            opening = state.get("next_market_check") if state.get("origin") == "rejection" else None
+            if opening:
+                if market_now(c.broker, utcnow()) >= source_time(opening):
+                    due.append(sid)
+            elif deadline <= observed_at:
+                due.append(sid)
         if due:
             # None preserves the real completion clock; a supplied clock is for deterministic replay.
             self.resume_reconnected(c.reconnect_resume, now, due)
@@ -594,7 +637,7 @@ class Recovery:
             for sid in tuple(ids):
                 state = self.states.get(sid, {})
                 market_check = state.get("next_market_check") if state.get("origin") == "rejection" else None
-                if market_check and utcnow() < source_time(market_check):
+                if market_check and market_now(c.broker, utcnow()) < source_time(market_check):
                     self.schedule_retry(sid, time.monotonic() if now is None else now)
                     ids.remove(sid)
         scoped = {
@@ -732,7 +775,7 @@ class Recovery:
                     results.append({"id": sid, "status": "skipped", "message": "策略已修改或封存，維持停止"})
                     continue
                 try:
-                    if row["params"]["end_date"] < utcnow().astimezone(TW).date().isoformat():
+                    if row["params"]["end_date"] < market_now(c.broker, utcnow()).astimezone(TW).date().isoformat():
                         checks[sid]["retryable"] = False
                         raise ValueError("策略已超過停止日期，不自動恢復")
                     c.broker.require_selected()
@@ -848,24 +891,37 @@ class Recovery:
                             )
                     if any(o["unknown"] for o in c.store.pending(sid)):
                         raise ValueError("仍有未知委託，不自動重送")
+                    observation = checks[sid].get("order_observation")
+                    if observation is not None and c.store.db.in_transaction:
+                        raise ValueError("前次查核尚未完成寫入，暫不恢復監控")
                     with c.store.transaction():
                         self.persist_check(checks[sid], "eligible")
                         c.audit.require_writable()
                         c.store.db.execute("UPDATE strategies SET reconciled=1,reason='' WHERE id=?", (sid,))
-                        c.start_strategy(
+                        started = c.start_strategy(
                             sid,
                             row["revision"],
                             confirm_live=True,
                             automatic=True,
                             expected_generation=checks[sid]["generation"],
-                            expected_order_observation=checks[sid].get("order_observation"),
-                            rejected_order_id=checks[sid].get("rejected_order_id"),
+                            expected_order_observation=observation,
                         )
+                        if observation is not None and not started.get("run_id"):
+                            raise ValueError("策略執行狀態已變更，請重新查核")
                         recovery_event = {
                             "system": "system_recovered",
                             "rejection": "rejection_resumed",
                         }.get(checks[sid]["origin"], "reconnect_resumed")
                         c.store.event(recovery_event, "背景查核完成，恢復原監控；沿用剩餘額度", sid)
+                    if observation is not None:
+                        # start_strategy only released a savepoint. Sample after the outer
+                        # commit, on the service actor, before another quote can be processed.
+                        after, basis = c.market_reading(row["mode"])
+                        self.states[sid]["next_quote"] = {
+                            "run_id": started["run_id"], "after": after.isoformat(), "clock_basis": basis,
+                            "after_tick": market_tick(c.broker),
+                            "order_observation": observation, "order_id": checks[sid]["rejected_order_id"],
+                        }
                     results.append({"id": sid, "status": "active", "message": "已自動恢復監控"})
                 except Exception as exc:
                     blocked(sid, exc, checks[sid]["retryable"])
@@ -923,6 +979,14 @@ class Recovery:
         if not any(c.store.pending(s["id"]) for s in live):
             return result
         result.update(self.report_snapshot(symbols, evidence=evidence))
+        # A posted external execution cannot also satisfy an unresolved grid order.
+        manual = c.store.manual_originals()
+        # Reductions require a clean order book. Sales already present then
+        # cannot belong to new grid orders, even when their price and size match.
+        prior_sales = c.store.prior_sales(f"live:{c.owner}")
+        result["reports"] = [r for r in result["reports"]
+                             if (f"live:{c.owner}", r["symbol"], r["orig_seqnum"]) not in manual
+                             and (not prior_sales or report_identity(r) not in prior_sales)]
         try:
             result["cached"] = [
                 {k: r.get(k) for k in ("broker_org", "broker_id", "tracked_ref", "client_ref")}

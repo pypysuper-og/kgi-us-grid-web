@@ -1,5 +1,7 @@
 # 美股網格工作台
 
+[試跑一格網格](https://pypysuper-og.github.io/kgi-us-grid-web/#drive) · [看 30 秒操作示範](https://pypysuper-og.github.io/kgi-us-grid-web/#tour)
+
 在本機規劃、監控美股網格，追蹤委託、成交與跨日成本。桌面版使用 **Tauri 與自動分配的本機連接埠**，也可切換為瀏覽器。先用離線模式熟悉操作，再依需求接上 KGI SuperPy 行情與複委託交易。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2563eb.svg)](LICENSE)
@@ -8,7 +10,7 @@
 
 ## 三步開始
 
-1. [下載範例程式](https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.20/US-Grid-Workbench-0.1.20.zip)，解壓到可寫入的本機資料夾。
+1. [下載範例程式](https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21.zip)，解壓到可寫入的本機資料夾。
 2. 雙擊 **`start.vbs`**。缺少環境時自動準備 uv、Python 3.12 x64 與鎖定套件；完整時直接啟動。
 3. 桌面工作台開啟後，按「新增網格」選 **離線展示**，預覽、儲存並啟動策略，再用「離線行情」演練。
 
@@ -133,7 +135,7 @@ Windows 執行包從第一次安裝就會顯示新版啟動視窗。雙擊 `star
 
 資料保存在本機 `%LOCALAPPDATA%\KGI_US_Grid_Trading_Web\runtime`，與程式資料夾分開。SQLite 使用 WAL；運作中請透過「備份帳本」取得一致備份，不能只複製主資料庫或刪除 WAL／SHM。既有帳本可能依版本升級，不宜直接用舊版程式開啟新版資料庫。
 
-`restore.py` 可將本程式支援的第 1 至 5 版帳本備份還原到尚不存在的新 runtime 目錄，保留成本與已記憶的設定；下一次啟動仍保持暫停、實單停用，須重新登入與對帳。未知或較新 schema 會先拒絕，不覆寫現有目錄。本版帳本格式為第 5 版，保存部位交接、模擬退場與快照；更新前先備份並正常結束，請勿用舊程式開啟新版帳本。
+`restore.py` 可將第 1 至 7 版帳本備份還原到尚不存在的新 runtime 目錄，保留成本與已記憶的設定。下一次啟動時策略保持暫停，實單停用，須重新登入與對帳。程式會拒絕無法辨識或過新的格式，也不會覆寫現有目錄。更新前請先備份並正常結束程式，避免用舊程式開啟新版帳本。
 
 成本採 **USD 移動加權平均**；未知期初成本不當成零。結算方式可選 TWD／MUT，歷史委託保留當時設定，不推估匯率或台幣損益。成交來源日期／時區不完整時標示資料品質，量價已核對的成交仍可入帳；不能確定的單日損益保留未知。
 
