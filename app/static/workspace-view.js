@@ -177,6 +177,11 @@ const WorkspaceView = (() => {
   if(quoteValue!==null)marker(quoteValue,quote.label,35,"quote");
   for(const [side,point]of Object.entries(model.next))if(point.allowed)marker(point.price,side==="buy"?"下一買點":"下一賣點",side==="buy"?193:220,side);
   for(const order of orders)marker(Number(order.price),order.unknown?"待查委託":`${order.side==="buy"?"買單":"賣單"}餘${Math.max(0,order.quantity-order.filled)}股`,120,"order","rect");
+  if(host.classList.contains("live-grid"))node("path",{
+   d:"M18 49V3L30 11L18 19 M6 37L30 21V42 M15 15L6 21L30 37 M6 21V42 M6 42H30 M10 49H26",
+   transform:"translate(765 108.6) scale(.6)",fill:"none",stroke:"currentColor","stroke-width":2.55,
+   opacity:.13,"pointer-events":"none","aria-hidden":"true",focusable:"false"
+  });
   host.append(svg);
   const legend=document.createElement("p");legend.className="grid-legend";legend.textContent="細線：參考格線 · 圓點：行情／基準／下一買賣點 · 方塊：實際在途或待查委託。規劃不代表已送單。";host.append(legend);
   if(!quote){const note=document.createElement("p");note.className="help";note.textContent="尚無行情，仍可查看與設定網格；不以起始價代替成交價。";host.append(note);}
