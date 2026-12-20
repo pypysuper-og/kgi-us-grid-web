@@ -137,6 +137,7 @@ nav a:hover, nav a[aria-current] { color: var(--signal) }
 .chart-lines, .trace { position: absolute; inset: 0 0 0 0 }
 .chart-lines span { position: absolute; top: var(--line); left: 0; right: 0; display: flex; align-items: center; gap: 12px; transform: translateY(-50%); font-size: 13px; color: #6a6a6a; font-variant-numeric: tabular-nums }
 .chart-lines span::before { content: ""; flex: 1; height: 1px; background: #dadad8 }
+.chart-lines span > svg { position: absolute; left: 78%; top: 50%; transform: translateY(-90.74%); width: 12px; height: 18px; color: var(--ink); opacity: .11; pointer-events: none; user-select: none }
 .chart-lines span:nth-child(even)::before { background: #bfbfbc }
 .chart-lines span:nth-child(3n), .chart-lines span:nth-child(n+4) { padding-right: .6em }
 .trace { right: 61px; left: 12px }
