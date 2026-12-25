@@ -6,7 +6,7 @@ const all = (selector, parent = document) => [...parent.querySelectorAll(selecto
 function initNavigation() {
   const bar = select('.mast');
   const menu = select('.menu');
-  const links = all('#nav a');
+  const links = all('#nav a[href^="#"]');
   const compact = matchMedia('(max-width: 990px)');
 
   function show(open) {
@@ -254,6 +254,7 @@ function initTour() {
   const tour = select('#tour');
   const features = all('.feature', tour);
   const preview = select('#screen-image');
+  const guide = select('#tour-guide', tour);
   const links = all('#screen-link, .enlarge', tour);
   const dialog = select('#viewer');
   const photo = select('img', dialog);
@@ -270,6 +271,8 @@ function initTour() {
     caption = data.caption;
     preview.alt = '美股網格工作台模擬畫面，' + caption;
     preview.src = 'assets/' + data.src + '.webp';
+    guide.href = 'guide.html#' + data.guide;
+    guide.setAttribute('aria-label', '看操作圖解，' + select('button', features[index]).textContent.trim());
     links.forEach(link => {
       link.href = preview.src;
       link.setAttribute('aria-label', '放大畫面，' + caption);

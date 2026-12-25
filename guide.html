@@ -1,0 +1,1842 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>美股網格工作台｜全功能圖解</title>
+  <meta name="description" content="用虛構標的 DEMO-01 練習美股網格。從離線試跑、預覽網格到把實驗室的研究結果帶回工作台建草稿，每個主題都有三步圖解。">
+  <link rel="canonical" href="https://pypysuper-og.github.io/kgi-us-grid-web/guide.html">
+  <link rel="icon" href="assets/symbol.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:title" content="美股網格工作台｜全功能圖解">
+  <meta property="og:description" content="從第一組離線網格開始，練習核對成交與持股。用虛構行情比較不同啟動設定，再看實驗室與 AI 操作。">
+  <meta property="og:url" content="https://pypysuper-og.github.io/kgi-us-grid-web/guide.html">
+  <meta property="og:image" content="https://pypysuper-og.github.io/kgi-us-grid-web/assets/share.jpg">
+  <link rel="stylesheet" href="guide.css">
+  <script src="guide.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="wrap bar">
+      <h1><a class="home-link" href="index.html" title="回到美股網格工作台首頁"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#245ab8"/>
+      <stop offset="1" stop-color="#102f63"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tile)"/>
+  <path d="M13 43 27 29 37 36 51 20" fill="none" stroke="#ffe06b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="51" cy="20" r="4" fill="#fff3b5"/>
+  <path d="M14 52h36" fill="none" stroke="#9fc7ff" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>
+</svg><span>美股網格工作台</span><small>全功能圖解</small></a></h1>
+      <div class="actions">
+        <span class="legend"><span class="outline"></span>黃框標示操作位置<span class="zoom"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></svg> 點圖放大</span></span>
+        <button id="find" type="button" aria-haspopup="dialog" aria-controls="catalog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>主題目錄</button>
+        <a class="back" href="index.html"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m6 6-6-6 6-6"/></svg>產品首頁</a>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <nav id="chapters" aria-label="功能分類">
+      <a href="#start" data-group="getting-started"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11 12 4l8 7v9h-6v-6h-4v6H4z"/></svg><span>第一次使用</span></a>
+      <a href="#build" data-group="strategies"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 9h17m-17 6h17M9 3.5v17m6-17v17"/></svg><span>策略設定</span></a>
+      <a href="#run" data-group="tracking"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v16h18M6 14l4-5 4 3 6-7M16 5h4v4"/></svg><span>監控與紀錄</span></a>
+      <a href="#adjust" data-group="positions"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4"/></svg><span>部位管理</span></a>
+      <a href="#account" data-group="utilities"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h3m4 0h11"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></svg><span>工作台工具</span></a>
+      <a href="#lab" data-group="research"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-6 9a2 2 0 0 0 1.7 3h12.6a2 2 0 0 0 1.7-3l-6-9V3M8 13h8"/></svg><span>實驗室與 AI</span></a>
+    </nav>
+    <div class="selection">
+    <nav id="topics" aria-label="選擇主題">
+      <div data-group="getting-started" role="group" aria-label="第一次使用">
+        <a href="#start">開啟工作台</a>
+        <a href="#modes">三種執行模式</a>
+        <a href="#workspace">找策略與調整版面</a>
+      </div>
+      <div data-group="strategies" role="group" aria-label="策略設定">
+        <a href="#build">新增與預覽</a>
+        <a href="#limits">格距與風控</a>
+        <a href="#startup">啟動跨格試算</a>
+        <a href="#library">草稿、模板與複製</a>
+      </div>
+      <div data-group="tracking" role="group" aria-label="監控與紀錄">
+        <a href="#run">離線試跑</a>
+        <a href="#orders">委託與成交</a>
+        <a href="#replay">逐筆回放</a>
+        <a href="#cost">成本與損益</a>
+        <a href="#stop">停止與對帳</a>
+      </div>
+      <div data-group="positions" role="group" aria-label="部位管理">
+        <a href="#adjust">調整與補登</a>
+        <a href="#flat">賣清後核對股數</a>
+        <a href="#handoff">交接部位</a>
+        <a href="#portfolio">整併前比較</a>
+        <a href="#archive">封存與還原</a>
+        <a href="#opening">期初持股</a>
+      </div>
+      <div data-group="utilities" role="group" aria-label="工作台工具">
+        <a href="#account">帳戶與連線</a>
+        <a href="#recovery">查單與恢復</a>
+        <a href="#backup">匯入、匯出與備份</a>
+        <a href="#help">說明與結束程式</a>
+      </div>
+      <div data-group="research" role="group" aria-label="實驗室與 AI">
+        <a href="#lab">開始研究</a>
+        <a href="#results">看懂研究結果</a>
+        <a href="#draft">帶回工作台建草稿</a>
+        <a href="#agent">連接 AI Agent</a>
+        <a href="#approval">權限與整份計畫</a>
+        <a href="#progress">核准後看進度</a>
+      </div>
+    </nav>
+    <aside class="context">
+      <span class="sample">虛構標的 DEMO-01 · 模擬畫面</span>
+    </aside>
+    </div>
+    <div class="lessons">
+      <section id="start" class="topic" data-group="getting-started" aria-labelledby="start-title">
+        <h2 id="start-title">開啟工作台</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>開啟美股網格工作台</h3>
+            <p>先將下載的 ZIP 完整解壓縮到可寫入的新資料夾，再雙擊 <b>start.vbs</b>。等到畫面顯示<b>引擎已準備</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，工作台頂端的引擎狀態" style="--shape:10.88462;--width:747px">
+              <span class="screen">
+                <img src="assets/guide/home.png" width="1132" height="104" loading="lazy" decoding="async" alt="工作台頂端的引擎狀態">
+                <i aria-hidden="true" style="left:1.237%;top:28.846%;width:12.191%;height:42.308%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>先看一遍操作</h3>
+            <p>按右上角的<b>展示放映</b>，再按<b>開始放映</b>。可以暫停或調整速度。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，展示放映的入口" style="--shape:6.57407;--width:469px">
+              <span class="screen">
+                <img src="assets/guide/desk.png" width="710" height="108" loading="lazy" decoding="async" alt="展示放映的入口">
+                <i aria-hidden="true" style="left:2.535%;top:21.296%;width:19.718%;height:53.704%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，開始放映與播放速度" style="--shape:6.33962;--width:444px">
+              <span class="screen">
+                <img src="assets/guide/play.png" width="672" height="106" loading="lazy" decoding="async" alt="開始放映與播放速度">
+                <i aria-hidden="true" style="left:2.976%;top:18.868%;width:27.845%;height:62.264%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>自己試一組</h3>
+            <p>按<b>＋ 新增網格</b>，選<b>離線展示</b>。預覽時可看起始價和下一個買點。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，新增網格按鈕" style="--shape:7.62222;--width:453px">
+              <span class="screen">
+                <img src="assets/guide/create.png" width="686" height="90" loading="lazy" decoding="async" alt="新增網格按鈕">
+                <i aria-hidden="true" style="left:70.408%;top:15.111%;width:27.843%;height:71.111%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，預覽圖的基準價 100 美元與下一買點 98 美元" style="--shape:2.40793;--width:1122px">
+              <span class="screen">
+                <img src="assets/guide/preview-line.png" width="1700" height="706" loading="lazy" decoding="async" alt="預覽圖的基準價 100 美元與下一買點 98 美元">
+                <i aria-hidden="true" style="left:28.380%;top:59.674%;width:14.944%;height:6.799%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>首次啟動需要網路。想先練習，可以選「離線展示」，不用登入。</p>
+          <a href="#modes">三種執行模式 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="modes" class="topic" data-group="getting-started" aria-labelledby="modes-title">
+        <h2 id="modes-title">三種執行模式</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>想自己輸入價格</h3>
+            <p>新增網格時選<b>離線展示</b>。可以用 DEMO-01 練習，行情由你手動送入。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，執行模式選擇離線展示" style="--shape:5.85135;--width:572px">
+              <span class="screen">
+                <img src="assets/guide/mode-demo.png" width="866" height="148" loading="lazy" decoding="async" alt="執行模式選擇離線展示">
+                <i aria-hidden="true" style="left:1.848%;top:44.027%;width:96.305%;height:44.595%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>想用市場行情練習</h3>
+            <p>選<b>行情模擬</b>，登入 SuperPy 並選定帳戶。使用正式行情，買賣仍由本機模擬。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，選擇行情模擬" style="--shape:5.85135;--width:572px">
+              <span class="screen">
+                <img src="assets/guide/mode-paper.png" width="866" height="148" loading="lazy" decoding="async" alt="選擇行情模擬">
+                <i aria-hidden="true" style="left:1.848%;top:44.027%;width:96.305%;height:44.595%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，登入與選定帳戶的步驟" style="--shape:7.66038;--width:1072px">
+              <span class="screen">
+                <img src="assets/guide/login-steps.png" width="1624" height="212" loading="lazy" decoding="async" alt="登入與選定帳戶的步驟">
+                <i aria-hidden="true" style="left:1.970%;top:55.745%;width:14.732%;height:33.962%"></i>
+                <i aria-hidden="true" style="left:17.687%;top:55.745%;width:11.283%;height:33.962%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>需要連到正式帳戶</h3>
+            <p>從<b>更多功能</b>開啟<b>實單設定</b>。啟用實單、通過查核並確認啟動後，到價可能送出真實委託。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，正式交易選項" style="--shape:5.85135;--width:572px">
+              <span class="screen">
+                <img src="assets/guide/mode-live.png" width="866" height="148" loading="lazy" decoding="async" alt="正式交易選項">
+                <i aria-hidden="true" style="left:1.848%;top:44.027%;width:96.305%;height:44.595%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，更多功能裡的實單設定" style="--shape:1.13953;--width:323px">
+              <span class="screen">
+                <img src="assets/guide/menu.png" width="490" height="430" loading="lazy" decoding="async" alt="更多功能裡的實單設定">
+                <i aria-hidden="true" style="left:4.694%;top:79.907%;width:90.612%;height:14.884%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>三種模式的部位和委託分開記錄。DEMO-01 是虛構標的，只能用於示範。</p>
+          <a href="#workspace">找策略與調整版面 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="workspace" class="topic" data-group="getting-started" aria-labelledby="workspace-title">
+        <h2 id="workspace-title">找策略與調整版面</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>先篩選策略</h3>
+            <p>輸入名稱或代號，再按模式與封存狀態縮小範圍。點選一列就能查看該策略。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，策略搜尋、模式和封存狀態篩選" style="--shape:7.25773;--width:929px">
+              <span class="screen">
+                <img src="assets/guide/pick.png" width="1408" height="194" loading="lazy" decoding="async" alt="策略搜尋、模式和封存狀態篩選">
+                <i aria-hidden="true" style="left:60.511%;top:12.773%;width:25.568%;height:35.052%"></i>
+                <i aria-hidden="true" style="left:87.216%;top:15.351%;width:11.364%;height:29.897%"></i>
+                <i aria-hidden="true" style="left:1.420%;top:61.021%;width:18.750%;height:29.897%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>切換要看的內容</h3>
+            <p>左側看設定，右側看<b>規劃</b>、委託、成交、成本損益或事件。規劃圖會標出下一格。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，右側的規劃分頁" style="--shape:5.93617;--width:368px">
+              <span class="screen">
+                <img src="assets/guide/tabs.png" width="558" height="94" loading="lazy" decoding="async" alt="右側的規劃分頁">
+                <i aria-hidden="true" style="left:1.792%;top:11.894%;width:17.563%;height:76.596%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，下一個買點和賣點" style="--shape:2.51471;--width:903px">
+              <span class="screen">
+                <img src="assets/guide/chart.png" width="1368" height="544" loading="lazy" decoding="async" alt="下一個買點和賣點">
+                <i aria-hidden="true" style="left:14.330%;top:64.798%;width:14.928%;height:6.985%"></i>
+                <i aria-hidden="true" style="left:41.904%;top:72.960%;width:16.218%;height:6.985%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>調整閱讀大小</h3>
+            <p>拖曳工作區分隔線調整比例。要改字體，從<b>更多功能</b>開啟<b>版面／字體</b>，調好後儲存。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，字體滑桿及儲存版面按鈕" style="--shape:2.15789;--width:1082px">
+              <span class="screen">
+                <img src="assets/guide/layout.png" width="1640" height="760" loading="lazy" decoding="async" alt="字體滑桿及儲存版面按鈕">
+                <i aria-hidden="true" style="left:2.317%;top:37.476%;width:95.854%;height:8.421%"></i>
+                <i aria-hidden="true" style="left:88.415%;top:87.100%;width:9.512%;height:8.421%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>小視窗可以切換「策略與設定」和「規劃與紀錄」。儲存的版面下次開啟會沿用。</p>
+          <a href="#build">新增與預覽 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="build" class="topic" data-group="strategies" aria-labelledby="build-title">
+        <h2 id="build-title">新增與預覽</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>新增第一組網格</h3>
+            <p>按<b>＋ 新增網格</b>。想逐步填寫，可以按<b>切換逐步精靈</b>，依序完成設定。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，新增網格入口" style="--shape:7.62222;--width:453px">
+              <span class="screen">
+                <img src="assets/guide/create.png" width="686" height="90" loading="lazy" decoding="async" alt="新增網格入口">
+                <i aria-hidden="true" style="left:70.408%;top:15.111%;width:27.843%;height:71.111%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，切換逐步精靈" style="--shape:17.03846;--width:1170px">
+              <span class="screen">
+                <img src="assets/guide/edit-head.png" width="1772" height="104" loading="lazy" decoding="async" alt="切換逐步精靈">
+                <i aria-hidden="true" style="left:1.129%;top:19.231%;width:11.964%;height:61.538%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>填入區間與股數</h3>
+            <p>選<b>離線展示</b>，輸入 <b>DEMO-01</b>。下界 94、上界 106、共 6 格，每筆 10 股。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，示範網格的代號、上下界與每筆股數" style="--shape:1.67118;--width:1140px">
+              <span class="screen">
+                <img src="assets/guide/basics.png" width="1728" height="1034" loading="lazy" decoding="async" alt="示範網格的代號、上下界與每筆股數">
+                <i aria-hidden="true" style="left:50.694%;top:5.721%;width:48.264%;height:5.996%"></i>
+                <i aria-hidden="true" style="left:50.694%;top:17.907%;width:48.264%;height:5.996%"></i>
+                <i aria-hidden="true" style="left:1.042%;top:31.253%;width:48.264%;height:5.996%"></i>
+                <i aria-hidden="true" style="left:1.042%;top:78.520%;width:48.264%;height:5.996%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>預覽後再儲存</h3>
+            <p>按<b>預覽網格</b>，核對起始價 100、每格 2 美元。選好幣別並確認停止日期，再按<b>儲存策略</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，往下一格的買點是 98 美元" style="--shape:2.40793;--width:1122px">
+              <span class="screen">
+                <img src="assets/guide/preview-line.png" width="1700" height="706" loading="lazy" decoding="async" alt="往下一格的買點是 98 美元">
+                <i aria-hidden="true" style="left:28.380%;top:59.674%;width:14.944%;height:6.799%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，預覽網格與儲存策略" style="--shape:3.44444;--width:246px">
+              <span class="screen">
+                <img src="assets/guide/save.png" width="372" height="108" loading="lazy" decoding="async" alt="預覽網格與儲存策略">
+                <i aria-hidden="true" style="left:5.914%;top:20.370%;width:41.935%;height:59.259%"></i>
+                <i aria-hidden="true" style="left:52.151%;top:20.370%;width:41.935%;height:59.259%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>儲存後策略保持暫停。要看這組範例如何成交，請到「離線試跑」。</p>
+          <a href="#limits">格距與風控 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="limits" class="topic" data-group="strategies" aria-labelledby="limits-title">
+        <h2 id="limits-title">格距與風控</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>確認格距</h3>
+            <p>填入上下界和<b>格子數</b>，工作台會算出間距與起始價。6 個間隔共有 7 個價位。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，格子數和試算結果" style="--shape:4.97647;--width:1117px">
+              <span class="screen">
+                <img src="assets/guide/spacing.png" width="1692" height="340" loading="lazy" decoding="async" alt="格子數和試算結果">
+                <i aria-hidden="true" style="left:1.537%;top:26.812%;width:47.872%;height:18.235%"></i>
+                <i aria-hidden="true" style="left:1.537%;top:68.100%;width:96.927%;height:11.288%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>設定額外限制</h3>
+            <p>展開<b>進階設定／選用風控</b>，可調整方向、保留股數、持股上限、單筆金額與每日買入上限。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，選用的方向、最多股數與每日買入上限" style="--shape:1.88839;--width:1117px">
+              <span class="screen">
+                <img src="assets/guide/limits.png" width="1692" height="896" loading="lazy" decoding="async" alt="選用的方向、最多股數與每日買入上限">
+                <i aria-hidden="true" style="left:1.537%;top:21.864%;width:47.754%;height:7.366%"></i>
+                <i aria-hidden="true" style="left:1.537%;top:51.328%;width:47.754%;height:6.920%"></i>
+                <i aria-hidden="true" style="left:50.709%;top:65.391%;width:47.754%;height:6.920%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>核對規劃金額</h3>
+            <p>按<b>預覽網格</b>，確認範圍內的規劃股數與買單金額。需要修改時，回到表單再預覽一次。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，示範網格的買單規劃金額" style="--shape:7.69091;--width:1117px">
+              <span class="screen">
+                <img src="assets/guide/amount.png" width="1692" height="220" loading="lazy" decoding="async" alt="示範網格的買單規劃金額">
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，下一買點與格線分布" style="--shape:2.40793;--width:1122px">
+              <span class="screen">
+                <img src="assets/guide/preview-line.png" width="1700" height="706" loading="lazy" decoding="async" alt="下一買點與格線分布">
+                <i aria-hidden="true" style="left:28.380%;top:59.674%;width:14.944%;height:6.799%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>規劃金額是依設定試算，不能用來判斷是否已送單。未填的選用上限不會生效。</p>
+          <a href="#startup">啟動跨格試算 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="startup" class="topic" data-group="strategies" aria-labelledby="startup-title">
+        <h2 id="startup-title">啟動跨格試算</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>改了起始價，先看錨點</h3>
+            <p>假設 DEMO-01 的行情降到 94 美元，每格 2 美元。從原錨點 100 往下數，98、96、94 都已觸價。把起始價改成 96 後，須在<b>預覽網格</b>中選用<b>重設至起始價</b>，才會改從 96 起算。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，行情 94，保留錨點 100 最多先買 20 股，重設至 96 最多先買 10 股" style="--shape:3.22901;--width:1117px">
+              <span class="screen">
+                <img src="assets/guide/gap-choice.png" width="1692" height="524" loading="lazy" decoding="async" alt="行情 94，保留錨點 100 最多先買 20 股，重設至 96 最多先買 10 股">
+                <i aria-hidden="true" style="left:1.537%;top:15.275%;width:96.927%;height:29.450%"></i>
+                <i aria-hidden="true" style="left:1.537%;top:47.393%;width:96.927%;height:17.874%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div id="gap-example" class="example" hidden>
+          <div class="trial-inputs">
+            <strong>換個設定，看看最多先買幾股</strong>
+            <div class="trial-controls">
+              <label>錨點
+                <select id="trial-anchor"><option value="100">保留 100</option><option value="96">重設至 96</option></select>
+              </label>
+              <label>啟動時已觸價
+                <select id="trial-policy"><option value="continue">逐格補齊</option><option value="limit">最多補 2 格</option><option value="recross">等價格重新穿越</option></select>
+              </label>
+            </div>
+          </div>
+          <div class="trial-result" role="status" aria-atomic="true">
+            <span id="trial-prices"></span>
+            <strong id="trial-shares"></strong>
+            <span id="trial-total"></span>
+          </div>
+          <p>固定範例假設行情維持 94 美元、每筆 10 股、逐筆全成且額度足夠。委託限價合計未計費用，實際金額以成交回報為準。</p>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>決定要不要補格</h3>
+            <p>在<b>進階設定／選用風控</b>找「啟動時已觸價」。預設逐格補齊。若選<b>限制啟動補格數</b>並填 2，本例最多先買 20 股。確認未送出或委託終止且零成交，才會退回預留格數。若取消後又收到新增成交，工作台會暫停策略，請先對帳。選<b>等價格重新穿越</b>會先等行情回到門檻內側。第一次儲存非預設設定前，先<a href="#backup">備份帳本</a>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，啟動時已觸價的處理方式與補格數上限" style="--shape:6.44961;--width:1098px">
+              <span class="screen">
+                <img src="assets/guide/gap-policy.png" width="1664" height="258" loading="lazy" decoding="async" alt="啟動時已觸價的處理方式與補格數上限">
+                <i aria-hidden="true" style="left:50.721%;top:20.752%;width:48.558%;height:25.581%"></i>
+                <i aria-hidden="true" style="left:0.721%;top:71.140%;width:48.558%;height:24.031%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，保留錨點並限制兩格後，先買上限為 20 股，委託限價合計 1,940 美元" style="--shape:9.43182;--width:1096px">
+              <span class="screen">
+                <img src="assets/guide/gap-bound.png" width="1660" height="176" loading="lazy" decoding="async" alt="保留錨點並限制兩格後，先買上限為 20 股，委託限價合計 1,940 美元">
+                <i aria-hidden="true" style="left:37.661%;top:14.795%;width:51.254%;height:22.159%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>確認啟動前再核對一次</h3>
+            <p>儲存後保持暫停。按<b>啟動</b>，若出現對帳畫面，先核對再確認。看到「跨格待估」表示還缺有效行情。拿不準時，按<b>暫不啟動</b>。正式監控收到首筆行情時，若意外跨多格、方向反轉或超過已確認股數，會先暫停。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，啟動策略視窗顯示跨格待估及暫不啟動按鈕" style="--shape:1.72222;--width:818px">
+              <span class="screen">
+                <img src="assets/guide/gap-check.png" width="1240" height="720" loading="lazy" decoding="async" alt="啟動策略視窗顯示跨格待估及暫不啟動按鈕">
+                <i aria-hidden="true" style="left:2.742%;top:40.442%;width:94.516%;height:41.661%"></i>
+                <i aria-hidden="true" style="left:84.677%;top:86.272%;width:12.581%;height:8.889%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>一筆全成後，工作台才會依下一次有效行情判斷下一格。行情仍在觸價區時，重開或只放寬持股限制都不會重算已用格數。例如限補 2 格，第一格成交後碰到持股上限，放寬後最多再補 1 格。價格回到下一格門檻內側後，才算離開這一段。用<a href="#replay">相同行情逐筆回放</a>，比較限價與成交金額。</p>
+          <a href="#library">草稿、模板與複製 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="library" class="topic" data-group="strategies" aria-labelledby="library-title">
+        <h2 id="library-title">草稿、模板與複製</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>接續上次的草稿</h3>
+            <p>看到「草稿已保存至本機」後，可從<b>草稿／模板</b>找回未完成的設定，按<b>繼續編輯</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，開啟草稿與模板" style="--shape:7.62222;--width:453px">
+              <span class="screen">
+                <img src="assets/guide/create.png" width="686" height="90" loading="lazy" decoding="async" alt="開啟草稿與模板">
+                <i aria-hidden="true" style="left:1.813%;top:15.111%;width:26.822%;height:71.111%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>保存常用設定</h3>
+            <p>在編輯器按<b>草稿／模板</b>，填入模板名稱後儲存。下次按<b>套用參數</b>即可重用。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，儲存模板、繼續編輯和套用參數" style="--shape:1.68675;--width:1109px">
+              <span class="screen">
+                <img src="assets/guide/templates.png" width="1680" height="996" loading="lazy" decoding="async" alt="儲存模板、繼續編輯和套用參數">
+                <i aria-hidden="true" style="left:2.024%;top:39.978%;width:17.619%;height:6.426%"></i>
+                <i aria-hidden="true" style="left:80.238%;top:61.062%;width:9.286%;height:6.426%"></i>
+                <i aria-hidden="true" style="left:80.238%;top:84.757%;width:9.286%;height:6.426%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>從舊策略另開一組</h3>
+            <p>按策略列的<b>複製</b>，改好名稱和參數後重新預覽。若要修改原策略，請按<b>編輯</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，策略列的複製按鈕" style="--shape:6.46575;--width:1246px">
+              <span class="screen">
+                <img src="assets/guide/paused.png" width="1888" height="292" loading="lazy" decoding="async" alt="策略列的複製按鈕">
+                <i aria-hidden="true" style="left:93.682%;top:53.411%;width:3.602%;height:17.808%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，預覽後另存為新策略" style="--shape:3.44444;--width:246px">
+              <span class="screen">
+                <img src="assets/guide/save.png" width="372" height="108" loading="lazy" decoding="async" alt="預覽後另存為新策略">
+                <i aria-hidden="true" style="left:5.914%;top:20.370%;width:41.935%;height:59.259%"></i>
+                <i aria-hidden="true" style="left:52.151%;top:20.370%;width:41.935%;height:59.259%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>複製和套用模板只會帶入設定，不會複製持股、舊委託或實單授權。</p>
+          <a href="#run">離線試跑 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="run" class="topic" data-group="tracking" aria-labelledby="run-title">
+        <h2 id="run-title">離線試跑</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>啟動離線策略</h3>
+            <p>在 DEMO-01 策略列按<b>啟動</b>。核對模式為<b>離線展示</b>，再按<b>確認啟動</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，已暫停策略的啟動按鈕" style="--shape:6.46575;--width:1246px">
+              <span class="screen">
+                <img src="assets/guide/paused.png" width="1888" height="292" loading="lazy" decoding="async" alt="已暫停策略的啟動按鈕">
+                <i aria-hidden="true" style="left:8.778%;top:53.411%;width:3.602%;height:17.808%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>送入一筆價格</h3>
+            <p>從<b>更多功能</b>選<b>離線行情</b>。情境價格填 98，單次最多成交股數填 10，按<b>送入行情</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，情境價格與送入行情" style="--shape:2.24638;--width:818px">
+              <span class="screen">
+                <img src="assets/guide/quote.png" width="1240" height="552" loading="lazy" decoding="async" alt="情境價格與送入行情">
+                <i aria-hidden="true" style="left:51.129%;top:41.880%;width:46.129%;height:11.232%"></i>
+                <i aria-hidden="true" style="left:51.129%;top:65.069%;width:46.129%;height:11.594%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>看下一格怎麼變</h3>
+            <p>這個範例在 98 美元買進 10 股。回到<b>規劃</b>，下一買點變成 96，下一賣點是 100。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，98 美元成交後的買賣點" style="--shape:2.51471;--width:903px">
+              <span class="screen">
+                <img src="assets/guide/chart.png" width="1368" height="544" loading="lazy" decoding="async" alt="98 美元成交後的買賣點">
+                <i aria-hidden="true" style="left:14.330%;top:64.798%;width:14.928%;height:6.985%"></i>
+                <i aria-hidden="true" style="left:41.904%;top:72.960%;width:16.218%;height:6.985%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>每次送入行情最多模擬成交一格。把單次最多成交股數改成 3，就能觀察部分成交。</p>
+          <a href="#orders">委託與成交 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="orders" class="topic" data-group="tracking" aria-labelledby="orders-title">
+        <h2 id="orders-title">委託與成交</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>先看委託狀態</h3>
+            <p>選取策略，按<b>委託</b>。核對限價、已成交股數和委託股數，確認是否仍有未成交量。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，委託分頁" style="--shape:5.93617;--width:368px">
+              <span class="screen">
+                <img src="assets/guide/tabs.png" width="558" height="94" loading="lazy" decoding="async" alt="委託分頁">
+                <i aria-hidden="true" style="left:19.355%;top:11.894%;width:17.563%;height:76.596%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，委託狀態與送單依據" style="--shape:8.47917;--width:1074px">
+              <span class="screen">
+                <img src="assets/guide/order-list.png" width="1628" height="192" loading="lazy" decoding="async" alt="委託狀態與送單依據">
+                <i aria-hidden="true" style="left:77.850%;top:53.927%;width:8.600%;height:30.208%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>查當時為什麼送單</h3>
+            <p>在該筆委託按<b>送單依據</b>，核對觸發時的行情、基準、方向與股數。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，建立委託時保存的行情與判斷依據" style="--shape:1.52941;--width:1373px">
+              <span class="screen">
+                <img src="assets/guide/order-why.png" width="2080" height="1360" loading="lazy" decoding="async" alt="建立委託時保存的行情與判斷依據">
+                <i aria-hidden="true" style="left:1.683%;top:34.044%;width:96.635%;height:5.000%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>查實際成交</h3>
+            <p><b>成交</b>列出時間、均價與股數。要看啟動和成交的先後順序，再切到<b>事件</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，以 98 美元成交 10 股" style="--shape:9.71429;--width:1077px">
+              <span class="screen">
+                <img src="assets/guide/fills.png" width="1632" height="168" loading="lazy" decoding="async" alt="以 98 美元成交 10 股">
+                <i aria-hidden="true" style="left:0.797%;top:51.512%;width:98.407%;height:40.476%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，啟動和買進的事件紀錄" style="--shape:5.58621;--width:1069px">
+              <span class="screen">
+                <img src="assets/guide/recent.png" width="1620" height="290" loading="lazy" decoding="async" alt="啟動和買進的事件紀錄">
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>委託被受理後仍可能尚未成交。結果未明時，先查原單再決定下一步。</p>
+          <a href="#replay">逐筆回放 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="replay" class="topic" data-group="tracking" aria-labelledby="replay-title">
+        <h2 id="replay-title">逐筆回放</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>從研究紀錄開啟回放</h3>
+            <p>登入選帳後開啟<b>實驗室</b>，按<b>啟動試算與逐筆回放</b>。日線無法還原幾秒內的觸價順序。想看為什麼連續成交，請準備同一天、同一組網格的全成紀錄。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究紀錄上的啟動試算與逐筆回放入口" style="--shape:4.62687;--width:409px">
+              <span class="screen">
+                <img src="assets/guide/replay-entry.png" width="620" height="134" loading="lazy" decoding="async" alt="研究紀錄上的啟動試算與逐筆回放入口">
+                <i aria-hidden="true" style="left:3.871%;top:22.388%;width:51.290%;height:55.224%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>從第一筆成交前開始</h3>
+            <p>選擇網格或手動輸入，核對當時的錨點和股數。每行依序貼入時間、觸發行情、委託限價、成交價，用逗號或 Tab 分隔。按<b>試算並逐筆核對</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，範例從錨點 100、持股 0 開始，每筆 10 股，貼入三筆同日全成紀錄" style="--shape:1.49097;--width:1090px">
+              <span class="screen">
+                <img src="assets/guide/replay-input.png" width="1652" height="1108" loading="lazy" decoding="async" alt="範例從錨點 100、持股 0 開始，每筆 10 股，貼入三筆同日全成紀錄">
+                <i aria-hidden="true" style="left:1.044%;top:55.213%;width:97.912%;height:22.202%"></i>
+                <i aria-hidden="true" style="left:1.044%;top:91.726%;width:14.475%;height:6.679%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>對照限價、錨點與實際成交</h3>
+            <p>行情都在 94 美元時，本例的委託限價依序為 98、96、94 美元，三筆都以 94 美元成交。限價合計 2,880 美元，成交合計 2,820 美元。每筆全成後，錨點移到該筆<b>委託限價</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，三筆各 10 股的回放，錨點依序移至 98、96、94，持股累計 30 股" style="--shape:2.89437;--width:1085px">
+              <span class="screen">
+                <img src="assets/guide/replay-output.png" width="1644" height="568" loading="lazy" decoding="async" alt="三筆各 10 股的回放，錨點依序移至 98、96、94，持股累計 30 股">
+                <i aria-hidden="true" style="left:0.805%;top:29.947%;width:72.352%;height:8.585%"></i>
+                <i aria-hidden="true" style="left:0.805%;top:51.496%;width:98.388%;height:46.165%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>遇到第一筆對不上的資料就會停止，只合計前面核對成功的部分。回放不會改寫帳本，也不會產生新委託。</p>
+          <a href="#cost">成本與損益 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="cost" class="topic" data-group="tracking" aria-labelledby="cost-title">
+        <h2 id="cost-title">成本與損益</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>打開成本損益</h3>
+            <p>選一組策略，按<b>成本損益</b>。目前部位與當日已實現損益會分開列出。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，成本損益分頁" style="--shape:5.93617;--width:368px">
+              <span class="screen">
+                <img src="assets/guide/tabs.png" width="558" height="94" loading="lazy" decoding="async" alt="成本損益分頁">
+                <i aria-hidden="true" style="left:54.480%;top:11.894%;width:26.165%;height:76.596%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>核對持股成本</h3>
+            <p>本例買進 10 股，費用為零，總成本 980 美元，移動平均成本每股 98 美元。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，目前總成本和移動平均成本" style="--shape:2.54375;--width:1074px">
+              <span class="screen">
+                <img src="assets/guide/costs.png" width="1628" height="640" loading="lazy" decoding="async" alt="目前總成本和移動平均成本">
+                <i aria-hidden="true" style="left:39.356%;top:45.025%;width:59.968%;height:10.625%"></i>
+                <i aria-hidden="true" style="left:39.356%;top:55.650%;width:59.968%;height:10.625%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>查某一天的結果</h3>
+            <p>選美東成交日，按<b>查詢</b>或<b>匯出 Excel</b>。要補費用，回<b>委託</b>按<b>核對費用</b>，填入累計金額與來源。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，損益日期、查詢與匯出" style="--shape:5.57692;--width:383px">
+              <span class="screen">
+                <img src="assets/guide/export-date.png" width="580" height="104" loading="lazy" decoding="async" alt="損益日期、查詢與匯出">
+                <i aria-hidden="true" style="left:3.103%;top:18.423%;width:43.793%;height:63.462%"></i>
+                <i aria-hidden="true" style="left:69.655%;top:22.269%;width:26.962%;height:55.769%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，累計美元費用與保存費用" style="--shape:3.10000;--width:818px">
+              <span class="screen">
+                <img src="assets/guide/fee.png" width="1240" height="400" loading="lazy" decoding="async" alt="累計美元費用與保存費用">
+                <i aria-hidden="true" style="left:2.742%;top:50.595%;width:27.581%;height:17.000%"></i>
+                <i aria-hidden="true" style="left:84.677%;top:75.095%;width:12.581%;height:16.000%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>帳本以美元計價。日期篩選會改變當日損益，持股和成本仍顯示目前值。</p>
+          <a href="#stop">停止與對帳 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="stop" class="topic" data-group="tracking" aria-labelledby="stop-title">
+        <h2 id="stop-title">停止與對帳</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>停止新增委託</h3>
+            <p>在策略列按<b>停止</b>。如果只想查看目前的買賣條件，直接讀取同一列的監控摘要即可。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，監控中策略的停止按鈕" style="--shape:5.30337;--width:1246px">
+              <span class="screen">
+                <img src="assets/guide/watch.png" width="1888" height="356" loading="lazy" decoding="async" alt="監控中策略的停止按鈕">
+                <i aria-hidden="true" style="left:8.051%;top:52.966%;width:3.602%;height:14.607%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>決定怎麼處理未成交單</h3>
+            <p>選擇保留，或請工作台嘗試撤銷這組策略的未成交單。保留的委託仍可能成交。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，停止後保留或撤銷未成交委託" style="--shape:4.07895;--width:818px">
+              <span class="screen">
+                <img src="assets/guide/stop.png" width="1240" height="304" loading="lazy" decoding="async" alt="停止後保留或撤銷未成交委託">
+                <i aria-hidden="true" style="left:45.968%;top:67.230%;width:23.871%;height:21.053%"></i>
+                <i aria-hidden="true" style="left:71.129%;top:67.230%;width:26.129%;height:21.053%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>確認帳本一致</h3>
+            <p>離線策略按<b>對帳</b>，核對股數與未明委託。確認後仍需另按<b>啟動</b>才會繼續監控。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，離線帳本的對帳與恢復視窗" style="--shape:2.15278;--width:818px">
+              <span class="screen">
+                <img src="assets/guide/reconcile.png" width="1240" height="576" loading="lazy" decoding="async" alt="離線帳本的對帳與恢復視窗">
+                <i aria-hidden="true" style="left:2.742%;top:82.976%;width:94.516%;height:11.111%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>停止監控不會賣出持股。選擇撤單後，請再確認撤單結果。</p>
+          <a href="#adjust">調整與補登 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="adjust" class="topic" data-group="positions" aria-labelledby="adjust-title">
+        <h2 id="adjust-title">調整與補登</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>找到要調整的策略</h3>
+            <p>在券商手動交易後，先停下同帳戶、同商品的監控，查清未完成委託。再按<b>部位調整</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，暫停中的正式策略與部位調整入口" style="--shape:7.73288;--width:1490px">
+              <span class="screen">
+                <img src="assets/guide/live-paused.png" width="2258" height="292" loading="lazy" decoding="async" alt="暫停中的正式策略與部位調整入口">
+                <i aria-hidden="true" style="left:75.554%;top:53.411%;width:4.960%;height:17.808%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>只需減少股數</h3>
+            <p>例如帳本有 13 股，券商有 12 股。核對後按<b>確認減少 1 股</b>，不會新增賣出成交。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，股數由 13 股調整至 12 股的確認畫面" style="--shape:1.37640;--width:647px">
+              <span class="screen">
+                <img src="assets/guide/balance.png" width="980" height="712" loading="lazy" decoding="async" alt="股數由 13 股調整至 12 股的確認畫面">
+                <i aria-hidden="true" style="left:72.992%;top:84.846%;width:23.539%;height:10.112%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>需要記錄成交明細</h3>
+            <p>若要記入成本或損益，改選<b>補登買賣明細</b>。填入實際成交與費用，再查核預覽。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，手動補登的股數、價格與查核預覽" style="--shape:1.70543;--width:1162px">
+              <span class="screen">
+                <img src="assets/guide/adjustment.png" width="1760" height="1032" loading="lazy" decoding="async" alt="手動補登的股數、價格與查核預覽">
+                <i aria-hidden="true" style="left:87.614%;top:81.267%;width:10.455%;height:6.202%"></i>
+                <i aria-hidden="true" style="left:27.045%;top:56.267%;width:22.273%;height:6.977%"></i>
+                <i aria-hidden="true" style="left:50.682%;top:56.267%;width:22.273%;height:6.977%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>兩種方式擇一。已調減的同一筆賣出不用再補登。調整完成後保持暫停。</p>
+          <a href="#flat">賣清後核對股數 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="flat" class="topic" data-group="positions" aria-labelledby="flat-title">
+        <h2 id="flat-title">賣清後核對股數</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>庫存少了一列，先查清楚</h3>
+            <p>在券商手動賣清後，先停止同帳戶、同商品的監控與自動恢復，查清在途及結果未明的委託。在<b>部位調整</b>看到「券商未列出持股」，請另向券商核對同帳戶的庫存和成交，不能只憑空白報表認定為零。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，券商未列出持股，畫面顯示可核對的外部賣單及提醒" style="--shape:4.25225;--width:623px">
+              <span class="screen">
+                <img src="assets/guide/flat-evidence.png" width="944" height="222" loading="lazy" decoding="async" alt="券商未列出持股，畫面顯示可核對的外部賣單及提醒">
+                <i aria-hidden="true" style="left:1.695%;top:63.514%;width:96.610%;height:28.829%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>這次賣出要計入損益嗎？</h3>
+            <p>要計入就先選<b>補登買賣明細</b>，依實際成交填寫。只需把網格從 10 股調到 0 股時，再依下一步歸零。這兩種方式擇一。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，目前 10 股、調整後 0 股，另可選擇補登買賣明細" style="--shape:2.16514;--width:623px">
+              <span class="screen">
+                <img src="assets/guide/flat-choice.png" width="944" height="436" loading="lazy" decoding="async" alt="目前 10 股、調整後 0 股，另可選擇補登買賣明細">
+                <i aria-hidden="true" style="left:1.695%;top:84.592%;width:16.909%;height:11.468%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>確認為零才勾選</h3>
+            <p>確認同帳戶確實已賣清，而且其他策略沒有分配到這批股數，再勾選確認並按<b>重新核對並歸零</b>。工作台會重查庫存、委託及成交。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，本人確認賣清的勾選欄與重新核對並歸零按鈕" style="--shape:3.26027;--width:628px">
+              <span class="screen">
+                <img src="assets/guide/flat-verify.png" width="952" height="292" loading="lazy" decoding="async" alt="本人確認賣清的勾選欄與重新核對並歸零按鈕">
+                <i aria-hidden="true" style="left:3.782%;top:15.349%;width:3.361%;height:10.959%"></i>
+                <i aria-hidden="true" style="left:71.008%;top:68.000%;width:26.891%;height:24.658%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，只調整股數後仍暫停，不新增成交或賣出損益" style="--shape:4.03419;--width:623px">
+              <span class="screen">
+                <img src="assets/guide/flat-done.png" width="944" height="234" loading="lazy" decoding="async" alt="只調整股數後仍暫停，不新增成交或賣出損益">
+                <i aria-hidden="true" style="left:1.695%;top:7.496%;width:96.610%;height:22.974%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>若資料變動、查詢失敗或委託結果未明，先釐清再重新預覽。歸零只改這組策略的股數，仍保留原有已實現損益與錨點。</p>
+          <a href="#handoff">交接部位 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="handoff" class="topic" data-group="positions" aria-labelledby="handoff-title">
+        <h2 id="handoff-title">交接部位</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>從舊策略交給新策略</h3>
+            <p>先準備同商品、同模式的新策略。停止相關監控，釐清未成交單，再按原策略的<b>交接部位</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，原網格與新網格，從原網格開始交接" style="--shape:4.17623;--width:1345px">
+              <span class="screen">
+                <img src="assets/guide/pair.png" width="2038" height="488" loading="lazy" decoding="async" alt="原網格與新網格，從原網格開始交接">
+                <i aria-hidden="true" style="left:84.132%;top:31.959%;width:5.496%;height:10.656%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>選擇接收策略</h3>
+            <p>確認來源，選擇接收策略，再按<b>查核交接預覽</b>。正式部位還須屬於同一帳戶。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，接收策略與交接預覽入口" style="--shape:2.67045;--width:1241px">
+              <span class="screen">
+                <img src="assets/guide/target.png" width="1880" height="704" loading="lazy" decoding="async" alt="接收策略與交接預覽入口">
+                <i aria-hidden="true" style="left:50.638%;top:32.955%;width:47.553%;height:9.375%"></i>
+                <i aria-hidden="true" style="left:1.809%;top:46.307%;width:11.277%;height:9.091%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>核對股數和成本</h3>
+            <p>本例把 10 股和 980 美元成本一起移過去。核對交接前後的兩列，再勾選確認並交接。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，交接前後的股數、成本及確認按鈕" style="--shape:1.77358;--width:1241px">
+              <span class="screen">
+                <img src="assets/guide/confirm-move.png" width="1880" height="1060" loading="lazy" decoding="async" alt="交接前後的股數、成本及確認按鈕">
+                <i aria-hidden="true" style="left:2.234%;top:84.317%;width:1.702%;height:3.019%"></i>
+                <i aria-hidden="true" style="left:82.447%;top:90.732%;width:15.745%;height:6.038%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>交接不會送出買賣單，已實現損益留在原策略。已有策略管理的持股不要重複填入期初股數。</p>
+          <a href="#portfolio">整併前比較 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="portfolio" class="topic" data-group="positions" aria-labelledby="portfolio-title">
+        <h2 id="portfolio-title">整併前比較</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>用現有持股做研究</h3>
+            <p>在實驗室的<b>實驗設定</b>選「持股與股數」，按<b>唯讀帶入既有網格</b>。要一起比較的網格，帳戶、模式、商品、結算幣別、方向及每次股數都要相同。</p>
+            <p>若請 Agent 代為研究，開啟<b>網格實驗室</b>、<b>查看網格</b>，再於逐項權限勾選<b>查詢已分配股數</b>。只做比較時不必開放整併。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，實驗設定的持股與股數分頁以及唯讀帶入既有網格按鈕" style="--shape:2.79137;--width:1024px">
+              <span class="screen">
+                <img src="assets/guide/merge-entry.png" width="1552" height="556" loading="lazy" decoding="async" alt="實驗設定的持股與股數分頁以及唯讀帶入既有網格按鈕">
+                <i aria-hidden="true" style="left:13.177%;top:3.000%;width:8.795%;height:15.827%"></i>
+                <i aria-hidden="true" style="left:1.031%;top:65.169%;width:17.165%;height:13.309%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>核對每筆股數與合計持股</h3>
+            <p>只勾選不同批的持股。本例兩組分別有 10 與 20 股，起始持股合計 30 股，每筆仍為 10 股。尚未決定保留哪一組時，選「只比較」。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，兩組合計 30 股，每次仍是 10 股，本例預計保留第一組" style="--shape:2.06933;--width:1024px">
+              <span class="screen">
+                <img src="assets/guide/merge-target.png" width="1552" height="750" loading="lazy" decoding="async" alt="兩組合計 30 股，每次仍是 10 股，本例預計保留第一組">
+                <i aria-hidden="true" style="left:51.289%;top:43.357%;width:47.680%;height:10.400%"></i>
+                <i aria-hidden="true" style="left:1.031%;top:14.072%;width:47.680%;height:9.867%"></i>
+                <i aria-hidden="true" style="left:51.289%;top:14.072%;width:47.680%;height:9.867%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>認清誰交給誰</h3>
+            <p>指定保留第一組後，若沒有格線入選，按<b>檢視格線與整併</b>。有入選組合時，則從「帶回工作台建草稿」開啟同一個預覽。確認畫面寫的是「第二組 → 第一組」。這裡只預覽方向。要實際整併，須先暫停同商品所有網格，確認沒有在途或狀態不明的委託，再開放<b>部位交接與整併</b>，請 Agent 核對庫存、分配並送本人審核。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究結果中的檢視格線與整併按鈕" style="--shape:3.67391;--width:223px">
+              <span class="screen">
+                <img src="assets/guide/merge-open.png" width="169" height="46" loading="lazy" decoding="async" alt="研究結果中的檢視格線與整併按鈕">
+                <i aria-hidden="true" style="left:3.911%;top:8.696%;width:92.308%;height:78.261%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，第二組交給第一組，保留接管方原設定、錨點與停止日" style="--shape:7.21687;--width:791px">
+              <span class="screen">
+                <img src="assets/guide/merge-note.png" width="1198" height="166" loading="lazy" decoding="async" alt="第二組交給第一組，保留接管方原設定、錨點與停止日">
+                <i aria-hidden="true" style="left:1.469%;top:10.518%;width:97.175%;height:78.916%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>整併獲准且完成後，來源網格會封存。接管方沿用原設定並維持暫停，歷史損益各自保留。要改參數或開始監控，請分開確認。</p>
+          <a href="#archive">封存與還原 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="archive" class="topic" data-group="positions" aria-labelledby="archive-title">
+        <h2 id="archive-title">封存與還原</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>整理暫停的策略</h3>
+            <p>在策略列按<b>封存</b>。正式策略須先處理持股和在途委託，封存不會替你賣出股票。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，策略列的封存按鈕" style="--shape:6.46575;--width:1246px">
+              <span class="screen">
+                <img src="assets/guide/paused.png" width="1888" height="292" loading="lazy" decoding="async" alt="策略列的封存按鈕">
+                <i aria-hidden="true" style="left:89.763%;top:53.411%;width:3.602%;height:17.808%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>結束模擬部位</h3>
+            <p>若有剩餘的模擬持股，可以交接，或核對明細後選<b>結束模擬並封存</b>。原有成交紀錄會保留。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，結束模擬前的股數與成本對照" style="--shape:1.90698;--width:1082px">
+              <span class="screen">
+                <img src="assets/guide/end-demo.png" width="1640" height="860" loading="lazy" decoding="async" alt="結束模擬前的股數與成本對照">
+                <i aria-hidden="true" style="left:2.561%;top:80.626%;width:1.951%;height:3.721%"></i>
+                <i aria-hidden="true" style="left:79.878%;top:88.533%;width:18.049%;height:7.442%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>回看或還原</h3>
+            <p>在清單上方選<b>已封存策略</b>。按<b>查看歷史</b>讀取紀錄，或按<b>還原為暫停</b>放回工作台。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，封存篩選、查看歷史與還原為暫停" style="--shape:3.83650;--width:1332px">
+              <span class="screen">
+                <img src="assets/guide/archive.png" width="2018" height="526" loading="lazy" decoding="async" alt="封存篩選、查看歷史與還原為暫停">
+                <i aria-hidden="true" style="left:85.927%;top:5.662%;width:13.082%;height:11.027%"></i>
+                <i aria-hidden="true" style="left:80.318%;top:79.118%;width:5.550%;height:9.886%"></i>
+                <i aria-hidden="true" style="left:86.166%;top:79.118%;width:6.640%;height:9.886%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>還原策略不會重建已結束的模擬持股，也不會自動啟動監控。</p>
+          <a href="#opening">期初持股 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="opening" class="topic" data-group="positions" aria-labelledby="opening-title">
+        <h2 id="opening-title">期初持股</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>先確認持股歸屬</h3>
+            <p>若持股尚未分配給任何網格，按<b>＋ 新增網格</b>。已分配的部位請從原策略交接。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，新增網格入口" style="--shape:7.62222;--width:453px">
+              <span class="screen">
+                <img src="assets/guide/create.png" width="686" height="90" loading="lazy" decoding="async" alt="新增網格入口">
+                <i aria-hidden="true" style="left:70.408%;top:15.111%;width:27.843%;height:71.111%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>填入合計成本</h3>
+            <p>展開<b>配置既有持股</b>，填期初股數和<b>期初總成本</b>，核對來源後勾選確認。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，期初總成本以美元合計" style="--shape:4.45263;--width:1117px">
+              <span class="screen">
+                <img src="assets/guide/opening.png" width="1692" height="380" loading="lazy" decoding="async" alt="期初總成本以美元合計">
+                <i aria-hidden="true" style="left:1.537%;top:35.763%;width:47.754%;height:16.316%"></i>
+                <i aria-hidden="true" style="left:50.709%;top:35.763%;width:47.754%;height:16.316%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，儲存前先預覽網格" style="--shape:3.44444;--width:246px">
+              <span class="screen">
+                <img src="assets/guide/save.png" width="372" height="108" loading="lazy" decoding="async" alt="儲存前先預覽網格">
+                <i aria-hidden="true" style="left:5.914%;top:20.370%;width:41.935%;height:59.259%"></i>
+                <i aria-hidden="true" style="left:52.151%;top:20.370%;width:41.935%;height:59.259%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>回到帳本確認</h3>
+            <p>在<b>成本損益</b>核對目前股數、總成本和每股成本。若部位已在舊策略，請改用交接。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，成本損益分頁" style="--shape:5.93617;--width:368px">
+              <span class="screen">
+                <img src="assets/guide/tabs.png" width="558" height="94" loading="lazy" decoding="async" alt="成本損益分頁">
+                <i aria-hidden="true" style="left:54.480%;top:11.894%;width:26.165%;height:76.596%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，總成本和每股移動平均成本示例" style="--shape:2.54375;--width:1074px">
+              <span class="screen">
+                <img src="assets/guide/costs.png" width="1628" height="640" loading="lazy" decoding="async" alt="總成本和每股移動平均成本示例">
+                <i aria-hidden="true" style="left:39.356%;top:45.025%;width:59.968%;height:10.625%"></i>
+                <i aria-hidden="true" style="left:39.356%;top:55.650%;width:59.968%;height:10.625%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>期初登記不會買入股票。同一批持股只能分配一次。</p>
+          <a href="#account">帳戶與連線 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="account" class="topic" data-group="utilities" aria-labelledby="account-title">
+        <h2 id="account-title">帳戶與連線</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>開啟帳戶視窗</h3>
+            <p>從右上角按<b>帳戶與連線</b>。需要市場行情時，依提示登入 SuperPy。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，帳戶與連線按鈕" style="--shape:6.57407;--width:469px">
+              <span class="screen">
+                <img src="assets/guide/desk.png" width="710" height="108" loading="lazy" decoding="async" alt="帳戶與連線按鈕">
+                <i aria-hidden="true" style="left:46.479%;top:12.963%;width:26.197%;height:70.370%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>登入後選定帳戶</h3>
+            <p>從清單中點選要使用的帳戶。連線完成後，回到工作台查看帳戶狀態。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，選擇帳戶步驟" style="--shape:7.66038;--width:1072px">
+              <span class="screen">
+                <img src="assets/guide/login-steps.png" width="1624" height="212" loading="lazy" decoding="async" alt="選擇帳戶步驟">
+                <i aria-hidden="true" style="left:17.687%;top:55.745%;width:11.283%;height:33.962%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，示範帳戶的選擇按鈕" style="--shape:3.32500;--width:527px">
+              <span class="screen">
+                <img src="assets/guide/choice.png" width="798" height="240" loading="lazy" decoding="async" alt="示範帳戶的選擇按鈕">
+                <i aria-hidden="true" style="left:2.005%;top:66.233%;width:95.990%;height:26.667%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>需要重新連線時</h3>
+            <p>再開<b>帳戶與連線</b>，依狀態按<b>重新連線</b>或<b>登出帳戶</b>。重連後請查看原有策略的查核結果。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，重新連線和登出帳戶" style="--shape:3.49020;--width:235px">
+              <span class="screen">
+                <img src="assets/guide/account.png" width="356" height="102" loading="lazy" decoding="async" alt="重新連線和登出帳戶">
+                <i aria-hidden="true" style="left:3.933%;top:15.471%;width:43.820%;height:70.588%"></i>
+                <i aria-hidden="true" style="left:52.247%;top:15.471%;width:43.820%;height:70.588%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>登入與選帳不會自動啟用實單。先前監控中的策略，斷線重連並通過查核後可能自動恢復。</p>
+          <a href="#recovery">查單與恢復 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="recovery" class="topic" data-group="utilities" aria-labelledby="recovery-title">
+        <h2 id="recovery-title">查單與恢復</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>只核對，先不啟動</h3>
+            <p>正式策略可按<b>只對帳</b>核對庫存與委託，或按<b>查單</b>查看券商報表。若已通知全部成交，明細只列出部分股數，請等明細到齊再按<b>重新查核</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，正式策略的只對帳和查單" style="--shape:7.73288;--width:1490px">
+              <span class="screen">
+                <img src="assets/guide/live-paused.png" width="2258" height="292" loading="lazy" decoding="async" alt="正式策略的只對帳和查單">
+                <i aria-hidden="true" style="left:71.302%;top:53.411%;width:3.986%;height:17.808%"></i>
+                <i aria-hidden="true" style="left:95.837%;top:53.411%;width:3.012%;height:17.808%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>查清結果未明的委託</h3>
+            <p>在<b>查單</b>核對報表時間與原單，保存的查核可回看。當日報表沒有列出時，仍要向券商確認。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，券商委託診斷與歷次查核選單" style="--shape:2.93785;--width:1373px">
+              <span class="screen">
+                <img src="assets/guide/diagnosis.png" width="2080" height="708" loading="lazy" decoding="async" alt="券商委託診斷與歷次查核選單">
+                <i aria-hidden="true" style="left:1.635%;top:64.540%;width:96.731%;height:9.322%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>依差異處理</h3>
+            <p>對照券商庫存和已分配股數，處理差異後按<b>重新查核</b>。要恢復監控時再按<b>查核並啟動</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，對帳差異、重新查核與保持暫停" style="--shape:1.89286;--width:1399px">
+              <span class="screen">
+                <img src="assets/guide/recovery.png" width="2120" height="1120" loading="lazy" decoding="async" alt="對帳差異、重新查核與保持暫停">
+                <i aria-hidden="true" style="left:76.321%;top:91.229%;width:7.358%;height:5.714%"></i>
+                <i aria-hidden="true" style="left:84.434%;top:91.229%;width:13.962%;height:5.714%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>「需處理」會集中顯示異常。結果未明時請勿重送。若系統正在自動恢復，可先按「異常說明」。</p>
+          <a href="#backup">匯入、匯出與備份 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="backup" class="topic" data-group="utilities" aria-labelledby="backup-title">
+        <h2 id="backup-title">匯入、匯出與備份</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>先分清楚要保留什麼</h3>
+            <p>按<b>更多功能</b>。要重用設定，選<b>匯入／匯出策略</b>。要保留完整紀錄，選<b>備份帳本</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，更多功能入口" style="--shape:7.62222;--width:453px">
+              <span class="screen">
+                <img src="assets/guide/create.png" width="686" height="90" loading="lazy" decoding="async" alt="更多功能入口">
+                <i aria-hidden="true" style="left:30.385%;top:8.444%;width:38.274%;height:84.444%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>搬移策略參數</h3>
+            <p>勾選策略後匯出 JSON。匯入時先選檔，再檢查預覽。策略檔不含持股、委託或實單授權。匯入後保持暫停。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，匯出所選策略的 JSON 檔" style="--shape:2.72222;--width:1294px">
+              <span class="screen">
+                <img src="assets/guide/transfer-out.png" width="1960" height="720" loading="lazy" decoding="async" alt="匯出所選策略的 JSON 檔">
+                <i aria-hidden="true" style="left:25.204%;top:48.775%;width:14.729%;height:8.889%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，選擇匯入頁籤及讀取預覽" style="--shape:3.92000;--width:1294px">
+              <span class="screen">
+                <img src="assets/guide/transfer-in.png" width="1960" height="500" loading="lazy" decoding="async" alt="選擇匯入頁籤及讀取預覽">
+                <i aria-hidden="true" style="left:50.000%;top:25.724%;width:48.265%;height:14.400%"></i>
+                <i aria-hidden="true" style="left:1.735%;top:70.276%;width:11.022%;height:12.800%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>備份完整帳本</h3>
+            <p>按<b>備份帳本</b>。看到「已建立並驗證備份」後，可在帳本的 <b>backups</b> 資料夾找到檔案。實驗室的研究紀錄需另外保留。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，更多功能中的備份帳本" style="--shape:1.13953;--width:323px">
+              <span class="screen">
+                <img src="assets/guide/menu.png" width="490" height="430" loading="lazy" decoding="async" alt="更多功能中的備份帳本">
+                <i aria-hidden="true" style="left:4.694%;top:24.093%;width:75.918%;height:14.884%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>需要還原時，請保留原帳本，用 <b>restore.py</b> 將備份還原到新目錄，再核對備份後的委託、成交與持股。<strong>還原不會撤銷交易。</strong></p>
+          <a href="#help">說明與結束程式 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="help" class="topic" data-group="utilities" aria-labelledby="help-title">
+        <h2 id="help-title">說明與結束程式</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>遇到不熟悉的選項</h3>
+            <p>點欄位旁的<b>？</b>看簡短提示。想了解整段操作，按右上角的<b>功能說明</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，工作台右上角的功能說明" style="--shape:6.57407;--width:469px">
+              <span class="screen">
+                <img src="assets/guide/desk.png" width="710" height="108" loading="lazy" decoding="async" alt="工作台右上角的功能說明">
+                <i aria-hidden="true" style="left:24.507%;top:21.296%;width:19.718%;height:53.704%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>按關鍵字查找</h3>
+            <p>例如搜尋「對帳」。讀完按<b>返回工作台</b>，可接著編輯原策略。看說明時背景監控仍會繼續。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，關鍵字搜尋和返回工作台" style="--shape:8.15873;--width:678px">
+              <span class="screen">
+                <img src="assets/guide/manual.png" width="1028" height="126" loading="lazy" decoding="async" alt="關鍵字搜尋和返回工作台">
+                <i aria-hidden="true" style="left:2.004%;top:15.873%;width:73.930%;height:68.254%"></i>
+                <i aria-hidden="true" style="left:79.047%;top:23.810%;width:18.872%;height:52.381%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>離開前處理未成交單</h3>
+            <p>按<b>結束程式</b>，選擇保留委託，或嘗試撤單後結束。不確定時先按<b>繼續使用</b>回去檢查。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，結束程式入口" style="--shape:6.57407;--width:469px">
+              <span class="screen">
+                <img src="assets/guide/desk.png" width="710" height="108" loading="lazy" decoding="async" alt="結束程式入口">
+                <i aria-hidden="true" style="left:74.930%;top:12.963%;width:22.535%;height:70.370%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，程式結束前的委託處理選擇" style="--shape:3.56322;--width:818px">
+              <span class="screen">
+                <img src="assets/guide/close.png" width="1240" height="348" loading="lazy" decoding="async" alt="程式結束前的委託處理選擇">
+                <i aria-hidden="true" style="left:2.742%;top:71.489%;width:94.516%;height:18.391%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>結束程式不會平倉。保留的委託仍可能成交。使用瀏覽器時，關閉分頁不會停止後端。</p>
+          <a href="#lab">開始研究 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="lab" class="topic" data-group="research" aria-labelledby="lab-title">
+        <h2 id="lab-title">開始研究</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>從工作台開啟實驗室</h3>
+            <p>按右上角的<b>實驗室</b>，依提示登入 SuperPy 並選擇複委託帳戶。研究紀錄會在新視窗開啟。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，工作台的實驗室入口" style="--shape:8.92308;--width:612px">
+              <span class="screen">
+                <img src="assets/guide/entrances.png" width="928" height="104" loading="lazy" decoding="async" alt="工作台的實驗室入口">
+                <i aria-hidden="true" style="left:18.252%;top:22.115%;width:12.500%;height:55.769%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>新增研究或找回上次的結果</h3>
+            <p>按<b>＋ 新增研究</b>。也可以搜尋股票代號，點開先前的研究紀錄，查看設定與圖表。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究紀錄上方的新增研究與過往紀錄" style="--shape:2.42507;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/library.png" width="1780" height="734" loading="lazy" decoding="async" alt="研究紀錄上方的新增研究與過往紀錄">
+                <i aria-hidden="true" style="left:83.922%;top:16.316%;width:13.080%;height:11.512%"></i>
+                <i aria-hidden="true" style="left:2.999%;top:53.708%;width:94.002%;height:16.894%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>用日線試算</h3>
+            <p>輸入美股代號，按<b>取得並試算</b>。結果上方會顯示<b>網格適合度</b>，按<b>分數怎麼算</b>就能查看計算過程與參考資料。</p>
+            <p>想沿用這組設定，按研究結果右上角的<a href="#draft">帶回工作台建草稿</a>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，日線設定中的美股代號與取得並試算按鈕" style="--shape:2.41071;--width:1069px">
+              <span class="screen">
+                <img src="assets/guide/input.png" width="1620" height="672" loading="lazy" decoding="async" alt="日線設定中的美股代號與取得並試算按鈕">
+                <i aria-hidden="true" style="left:2.346%;top:58.583%;width:29.088%;height:10.119%"></i>
+                <i aria-hidden="true" style="left:32.421%;top:58.583%;width:11.296%;height:10.119%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>圖中的 DEMO-01 是虛構範例。使用研究結果前，請先核對資料來源、期間與風險。</p>
+          <a href="#results">看懂研究結果 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="results" class="topic" data-group="research" aria-labelledby="results-title">
+        <h2 id="results-title">看懂研究結果</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>先看網格適合度</h3>
+            <p>在研究結果上方按<b>分數怎麼算</b>，就能看到每一步留下多少條模擬路徑，也能開啟參考資料。</p>
+            <p>圖中有 2,275 條路徑通過全部五項條件，占 5,000 條的 45.5%，四捨五入為 <b>46 分</b>。分數只適用於當時的資料與這組設定，不能當作獲利機率。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，網格適合度與分數怎麼算的入口" style="--shape:5.59748;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/result.png" width="1780" height="318" loading="lazy" decoding="async" alt="研究結果上方的網格適合度與分數怎麼算按鈕">
+                <i aria-hidden="true" style="left:41.492%;top:32.283%;width:40.453%;height:20.094%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，從五千條模擬路徑算出網格適合度" style="--shape:2.76757;--width:1352px">
+              <span class="screen">
+                <img src="assets/guide/score.png" width="2048" height="740" loading="lazy" decoding="async" alt="逐步檢查雙向成交、扣成本後獲利、優於不交易、回撤與資金，最後 2,275 條路徑達標">
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>比較格距、成本與風險</h3>
+            <p>從<b>網格區間</b>看上下界，在<b>格距與成本</b>看每格差多少，再到<b>參數比較</b>核對各組合的風險與篩選條件。要調整條件，按<b>實驗設定</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，參數比較中的不同格數與風險條件" style="--shape:1.80894;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/compare.png" width="1780" height="984" loading="lazy" decoding="async" alt="參數比較中的不同格數與風險條件">
+                <i aria-hidden="true" style="left:71.246%;top:0.000%;width:9.115%;height:7.317%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>回看歷史驗證</h3>
+            <p>按<b>歷史驗證</b>，核對當時能用的資料、測試期間及樣本數。要保留整份圖表和設定，可開啟研究報表。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，歷史驗證頁中的驗證期間與結果" style="--shape:1.83128;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/review.png" width="1780" height="972" loading="lazy" decoding="async" alt="歷史驗證頁中的驗證期間與結果">
+                <i aria-hidden="true" style="left:87.887%;top:0.000%;width:9.115%;height:7.407%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>圖中使用虛構行情。涵蓋率描述價格路徑留在區間內的比例，不能用來推斷獲利機率。</p>
+          <a href="#draft">帶回工作台建草稿 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="draft" class="topic" data-group="research" aria-labelledby="draft-title">
+        <h2 id="draft-title">帶回工作台建草稿</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>找到研究結果右上角的橘色按鈕</h3>
+            <p>開啟已儲存的研究，按<b>帶回工作台建草稿</b>。若剛改過設定，請先重新試算。合成情境無法帶回。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究結果右上角的帶回工作台建草稿" style="--shape:5.59748;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/result.png" width="1780" height="318" loading="lazy" decoding="async" alt="研究結果右上角的帶回工作台建草稿">
+                <i aria-hidden="true" style="left:77.900%;top:2.516%;width:19.101%;height:22.642%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>確認格線，開啟草稿</h3>
+            <p>圖中的等比 32 格換算後，每格相差 <b>0.70 美元</b>，起始價 96.12 美元，區間為 85.62 至 108.02 美元。核對後按<b>在工作台開啟草稿</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究組合、換算後的工作台設定及在工作台開啟草稿按鈕" style="--shape:1.56398;--width:871px">
+              <span class="screen">
+                <img src="assets/guide/transfer.png" width="1320" height="844" loading="lazy" decoding="async" alt="研究組合、換算後的工作台設定及在工作台開啟草稿按鈕">
+                <i aria-hidden="true" style="left:59.486%;top:24.815%;width:37.938%;height:9.242%"></i>
+                <i aria-hidden="true" style="left:75.727%;top:86.640%;width:21.697%;height:9.242%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>在工作台確認設定</h3>
+            <p>在「新增網格」核對執行模式、每筆股數、結算幣別和停止日期。按<b>預覽網格</b>確認後，再按<b>儲存策略</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，新增網格表單中的執行模式、每筆股數和結算幣別" style="--shape:3.23774;--width:1133px">
+              <span class="screen">
+                <img src="assets/guide/fields.png" width="1716" height="530" loading="lazy" decoding="async" alt="新增網格表單中的執行模式、每筆股數和結算幣別">
+                <i aria-hidden="true" style="left:0.699%;top:35.211%;width:48.601%;height:12.453%"></i>
+                <i aria-hidden="true" style="left:50.699%;top:33.702%;width:48.601%;height:11.698%"></i>
+                <i aria-hidden="true" style="left:0.699%;top:59.740%;width:48.601%;height:12.453%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，預覽網格與儲存策略" style="--shape:3.44444;--width:246px">
+              <span class="screen">
+                <img src="assets/guide/save.png" width="372" height="108" loading="lazy" decoding="async" alt="預覽網格與儲存策略">
+                <i aria-hidden="true" style="left:5.914%;top:20.370%;width:41.935%;height:59.259%"></i>
+                <i aria-hidden="true" style="left:52.151%;top:20.370%;width:41.935%;height:59.259%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>帶回只會開啟草稿，不會帶入模擬持股、修改原網格或送單。儲存後保持暫停。</p>
+          <a href="#agent">連接 AI Agent <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="agent" class="topic" data-group="research" aria-labelledby="agent-title">
+        <h2 id="agent-title">連接 AI Agent</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>先選擇要開放的模式</h3>
+            <p>在工作台右上角按<b>AI</b>，先選模式和期限。圖例使用<b>行情模擬</b>。執行研究前，需登入 SuperPy 並選擇帳戶。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，工作台的 AI 按鈕" style="--shape:8.92308;--width:612px">
+              <span class="screen">
+                <img src="assets/guide/entrances.png" width="928" height="104" loading="lazy" decoding="async" alt="工作台的 AI 按鈕">
+                <i aria-hidden="true" style="left:32.476%;top:22.115%;width:7.394%;height:55.769%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>只開放這次研究</h3>
+            <p>開啟<b>網格實驗室</b>，關閉<b>查看網格</b>。在「檢查權限」選<b>獨立研究</b>，確認只開放這一項後按<b>啟動 MCP</b>。讀取過往研究需另行授權。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，只開放網格實驗室，檢查獨立研究權限已選齊，執行前仍須登入選帳" style="--shape:2.11080;--width:1006px">
+              <span class="screen">
+                <img src="assets/guide/only-lab.png" width="1524" height="722" loading="lazy" decoding="async" alt="只開放網格實驗室，檢查獨立研究權限已選齊，執行前仍須登入選帳">
+                <i aria-hidden="true" style="left:67.016%;top:2.377%;width:31.933%;height:23.823%"></i>
+                <i aria-hidden="true" style="left:1.050%;top:2.377%;width:31.933%;height:23.823%"></i>
+                <i aria-hidden="true" style="left:10.630%;top:85.898%;width:16.798%;height:8.864%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，核對需要的權限後，按啟動 MCP" style="--shape:12.46667;--width:987px">
+              <span class="screen">
+                <img src="assets/guide/lab-start.png" width="1496" height="120" loading="lazy" decoding="async" alt="核對需要的權限後，按啟動 MCP">
+                <i aria-hidden="true" style="left:88.429%;top:21.433%;width:11.437%;height:59.483%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>把連線指引交給可信任的 Agent</h3>
+            <p>按<b>複製連線指引</b>，貼給同一台電腦上能執行指令的 Agent。連線後說明研究需求，完成後到實驗室按<b>查看結果</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，已接通但仍待登入選帳時，複製連線指引" style="--shape:3.31092;--width:1040px">
+              <span class="screen">
+                <img src="assets/guide/copy.png" width="1576" height="476" loading="lazy" decoding="async" alt="已接通但仍待登入選帳時，複製連線指引">
+                <i aria-hidden="true" style="left:4.315%;top:48.714%;width:13.452%;height:14.996%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，實驗室收到 Agent 研究後的查看結果按鈕" style="--shape:5.77922;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/delivery.png" width="1780" height="308" loading="lazy" decoding="async" alt="實驗室收到 Agent 研究後的查看結果按鈕">
+                <i aria-hidden="true" style="left:60.853%;top:30.519%;width:8.674%;height:17.532%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <aside class="cap-check" aria-label="逐項檢查任務權限">
+          <div>
+            <strong>想帶入既有網格，還少什麼權限？</strong>
+            <p>改選<b>研究既有網格</b>。若只開了實驗室，還要開放「查看網格與試算」與「查詢已分配股數」。按<b>查看缺項</b>只會移到第一個缺項，由你決定是否勾選。</p>
+          </div>
+          <div class="explain">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究既有網格時缺少查看網格與試算、查詢已分配股數，按查看缺項可定位" style="--shape:11.04348;--width:1006px">
+              <span class="screen">
+                <img src="assets/guide/task-missing.png" width="1524" height="138" loading="lazy" decoding="async" alt="研究既有網格時缺少查看網格與試算、查詢已分配股數，按查看缺項可定位">
+                <i aria-hidden="true" style="left:88.402%;top:27.420%;width:8.843%;height:43.971%"></i>
+              </span>
+            </button>
+            <p>另可選「查核與整併」或「啟動監控」。選擇任務不會變更權限。登入選帳、實單設定與本人確認仍須分別完成。</p>
+          </div>
+        </aside>
+        <footer>
+          <p>外部 Agent 可能將開放資料傳給模型服務。關閉視窗會保留連線，要撤銷請按「關閉 MCP」。登出、換帳或重啟後須重新授權。</p>
+          <a href="#approval">權限與整份計畫 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="approval" class="topic" data-group="research" aria-labelledby="approval-title">
+        <h2 id="approval-title">權限與整份計畫</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>設定模式與期限</h3>
+            <p>以下用<b>離線展示</b>練習，連線期限選 60 分鐘。一次只開放一種模式。已連線時若要換模式，先按<b>關閉 MCP</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，開放模式為離線展示，連線權限期限為 60 分鐘" style="--shape:10.16000;--width:1006px">
+              <span class="screen">
+                <img src="assets/guide/mode-duration.png" width="1524" height="150" loading="lazy" decoding="async" alt="開放模式為離線展示，連線權限期限為 60 分鐘">
+                <i aria-hidden="true" style="left:1.050%;top:41.560%;width:48.425%;height:46.667%"></i>
+                <i aria-hidden="true" style="left:50.525%;top:41.560%;width:48.425%;height:46.667%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，關閉 MCP 會收回連線權限" style="--shape:13.89091;--width:1008px">
+              <span class="screen">
+                <img src="assets/guide/close-mcp.png" width="1528" height="110" loading="lazy" decoding="async" alt="關閉 MCP 會收回連線權限">
+                <i aria-hidden="true" style="left:1.178%;top:17.691%;width:11.198%;height:64.891%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>限定能做的事</h3>
+            <p>保留「查看網格」，開啟<b>網格與草稿</b>和獨立的<b>啟動模擬</b>。展開「逐項權限與網格範圍」，指定 DEMO-01、最多新增兩組。只需研究時不用開啟監控。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，離線展示的權限和啟動模擬開關，下方可按任務檢查權限" style="--shape:1.56008;--width:1011px">
+              <span class="screen">
+                <img src="assets/guide/choose-plan.png" width="1532" height="982" loading="lazy" decoding="async" alt="離線展示的權限和啟動模擬開關，下方可按任務檢查權限">
+                <i aria-hidden="true" style="left:1.305%;top:48.132%;width:31.766%;height:17.515%"></i>
+                <i aria-hidden="true" style="left:1.305%;top:67.684%;width:97.389%;height:9.776%"></i>
+                <i aria-hidden="true" style="left:1.305%;top:91.310%;width:97.389%;height:6.454%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，限定虛構標的 DEMO-01，最多新增兩組" style="--shape:10.16000;--width:1006px">
+              <span class="screen">
+                <img src="assets/guide/plan-scope.png" width="1524" height="150" loading="lazy" decoding="async" alt="限定虛構標的 DEMO-01，最多新增兩組">
+                <i aria-hidden="true" style="left:50.525%;top:41.960%;width:48.425%;height:46.667%"></i>
+                <i aria-hidden="true" style="left:1.050%;top:41.960%;width:48.425%;height:46.667%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>逐列核對，再決定是否核准</h3>
+            <p>本例計畫新增兩組，只啟動第一組。缺行情時會顯示「跨格待估」。展開明細核對後，才按<b>核准整份計畫</b>或<b>拒絕整份</b>。若只想改其中一項，先回對話調整。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，新增兩組離線網格的總計畫，第一組啟動時尚無有效行情，顯示跨格待估" style="--shape:1.07692;--width:702px">
+              <span class="screen">
+                <img src="assets/guide/plan.png" width="1064" height="988" loading="lazy" decoding="async" alt="新增兩組離線網格的總計畫，第一組啟動時尚無有效行情，顯示跨格待估">
+                <i aria-hidden="true" style="left:53.571%;top:91.170%;width:13.910%;height:6.073%"></i>
+                <i aria-hidden="true" style="left:69.361%;top:91.170%;width:26.316%;height:6.073%"></i>
+                <i aria-hidden="true" style="left:4.323%;top:41.599%;width:91.353%;height:21.794%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <aside class="cap-check" aria-label="未送審與待本人審閱">
+          <div>
+            <strong>什麼時候需要看倒數？</strong>
+            <p>計畫還沒送審時，AI 視窗會列出預覽剩餘秒數。若有多份，會標出最早到期的那一份。已過期就重新預覽。</p>
+          </div>
+          <div class="explain">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，未送審的預覽顯示剩餘秒數，送審後的本人審閱不倒數" style="--shape:14.33962;--width:1003px">
+              <span class="screen">
+                <img src="assets/guide/preview-clock.png" width="1520" height="106" loading="lazy" decoding="async" alt="未送審的預覽顯示剩餘秒數，送審後的本人審閱不倒數">
+              </span>
+            </button>
+            <p>送審後，<b>本人審閱不倒數</b>，仍需有效授權。關閉 MCP、換帳、變更權限或授權到期後，請核對現況再重新預覽。</p>
+          </div>
+        </aside>
+        <aside class="cap-check capped-example" aria-label="核准前的跨格試算範例">
+          <div class="explain">
+            <strong>套用跨格設定後，每組最多先買多少？</strong>
+            <p>另用兩組已暫停的網格練習。錨點 100、行情 94、格距 2 美元，每筆 10 股。每組限制補 2 格且尚未使用額度。</p>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，兩組模擬監控待審，每組摘要都先列 2 格上限 20 股及限價合計 1,940 美元" style="--shape:1.48855;--width:1030px">
+              <span class="screen">
+                <img src="assets/guide/plan-capped.png" width="1560" height="1048" loading="lazy" decoding="async" alt="兩組模擬監控待審，每組摘要都先列 2 格上限 20 股及限價合計 1,940 美元">
+                <i aria-hidden="true" style="left:3.462%;top:50.716%;width:56.809%;height:6.504%"></i>
+                <i aria-hidden="true" style="left:3.462%;top:69.832%;width:56.809%;height:6.504%"></i>
+              </span>
+            </button>
+          </div>
+          <div class="explain">
+            <dl class="cap-amounts">
+              <div><dt>每組最多先買</dt><dd>20 股 · 1,940 美元</dd></div>
+              <div><dt>未限制時已觸價</dt><dd>30 股 · 2,880 美元</dd></div>
+            </dl>
+            <p>先看摘要第一個數字。前兩格的限價為 98 和 96 美元。94 美元也已觸價，但這次不補第三格。展開後可核對預估持股從 <b>0 股變成 20 股</b>。</p>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，目前持股 0 股，最多先買 20 股，未限制時三格的限價合計為 2,880 美元" style="--shape:3.93443;--width:950px">
+              <span class="screen">
+                <img src="assets/guide/plan-limit.png" width="1440" height="366" loading="lazy" decoding="async" alt="目前持股 0 股，最多先買 20 股，未限制時三格的限價合計為 2,880 美元">
+                <i aria-hidden="true" style="left:2.500%;top:24.470%;width:95.000%;height:37.792%"></i>
+              </span>
+            </button>
+            <p>假設行情不變、逐筆全成且額度足夠，限價合計未含費用。實際成交金額另計。不確定時按<b>稍後處理</b>。</p>
+          </div>
+        </aside>
+        <footer>
+          <p>已授權的單一一般模擬操作可能直接執行。一般多項計畫會依序執行，途中出錯時保留已完成項目。關閉 MCP 不會停止既有監控或撤單。</p>
+          <a href="#progress">核准後看進度 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+      <section id="progress" class="topic" data-group="research" aria-labelledby="progress-title">
+        <h2 id="progress-title">核准後看進度</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>設定套用後，先等對帳</h3>
+            <p>透過 AI 申請正式監控要另外開放<b>申請啟動實單</b>，由本人核准並確認實單設定。上方出現「自動對帳中」時，策略尚未啟動。秒數代表已等多久，不必重送。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，申請啟動實單是獨立權限，仍須本人確認" style="--shape:11.72308;--width:1006px">
+              <span class="screen">
+                <img src="assets/guide/live-option.png" width="1524" height="130" loading="lazy" decoding="async" alt="申請啟動實單是獨立權限，仍須本人確認">
+                <i aria-hidden="true" style="left:1.050%;top:13.292%;width:97.900%;height:73.846%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，自動對帳中，工作台正在核對委託並顯示已等秒數" style="--shape:17.16667;--width:1360px">
+              <span class="screen">
+                <img src="assets/guide/owner-wait.png" width="2060" height="120" loading="lazy" decoding="async" alt="自動對帳中，工作台正在核對委託並顯示已等秒數">
+                <i aria-hidden="true" style="left:1.456%;top:15.983%;width:10.553%;height:33.367%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>回到原計畫</h3>
+            <p>看到「待最終確認」再按<b>查看確認內容</b>。若正在填表，可以先完成手上的操作。按過「稍後處理」，再開 AI 視窗，按<b>檢視總計畫</b>找回原單。若有差異，先查清庫存和委託。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，待最終確認，按查看確認內容回到原計畫" style="--shape:17.16667;--width:1360px">
+              <span class="screen">
+                <img src="assets/guide/owner-ready.png" width="2060" height="120" loading="lazy" decoding="async" alt="待最終確認，按查看確認內容回到原計畫">
+                <i aria-hidden="true" style="left:89.029%;top:23.483%;width:9.709%;height:53.650%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，稍後處理後，在 AI 視窗按深色的檢視總計畫，回到待審項目" style="--shape:4.77215;--width:995px">
+              <span class="screen">
+                <img src="assets/guide/owner-inbox.png" width="1508" height="316" loading="lazy" decoding="async" alt="稍後處理後，在 AI 視窗按深色的檢視總計畫，回到待審項目">
+                <i aria-hidden="true" style="left:0.531%;top:2.772%;width:98.939%;height:22.589%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>確認後仍要等複查</h3>
+            <p>逐組核對後，只有確定要開始實單監控才按<b>確認啟動正式監控</b>。複查通過並顯示已啟動後，符合條件就可能送出真實委託。若要求重新確認，整批仍暫停。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，本人最終確認畫面，可以稍後處理或確認啟動正式監控" style="--shape:1.89427;--width:1135px">
+              <span class="screen">
+                <img src="assets/guide/owner-final.png" width="1720" height="908" loading="lazy" decoding="async" alt="本人最終確認畫面，可以稍後處理或確認啟動正式監控">
+                <i aria-hidden="true" style="left:88.953%;top:89.048%;width:9.070%;height:7.048%"></i>
+                <i aria-hidden="true" style="left:62.442%;top:89.048%;width:15.581%;height:7.048%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>預覽還在執行時，請 Agent 用原預覽編號查進度。送審後由本人處理，再請 Agent 用原計畫編號查結果。回覆中斷時請勿重複提交。</p>
+          <a href="#start">回到開頭 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+    </div>
+  </main>
+  <dialog id="catalog" aria-labelledby="catalog-title">
+    <div class="tools"><h2 id="catalog-title">主題目錄</h2><button class="close" type="button" aria-label="關閉目錄"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <input id="query" type="search" placeholder="搜尋跨格、賣清、對帳或備份" aria-label="搜尋圖解" autocomplete="off" autofocus>
+    <nav id="results-list" aria-label="全部功能"></nav>
+    <p id="empty" role="status" hidden>找不到符合的主題，請換個關鍵字。</p>
+  </dialog>
+  <dialog id="viewer" aria-labelledby="zoom-title">
+    <div class="tools"><strong id="zoom-title"></strong><button class="close" type="button" aria-label="關閉放大圖" autofocus><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <div class="detail" tabindex="0" role="region" aria-label="放大截圖"></div>
+  </dialog>
+</body>
+</html>

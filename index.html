@@ -61,10 +61,9 @@
         "inLanguage": "zh-Hant-TW",
         "applicationCategory": "FinanceApplication",
         "operatingSystem": "Windows 10 / 11 x64",
-        "softwareVersion": "0.1.21",
-        "downloadUrl": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r4.zip",
+        "downloadUrl": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.22/US-Grid-Workbench-0.1.22-win-x64.zip",
         "installUrl": "https://pypysuper-og.github.io/kgi-us-grid-web/#start",
-        "releaseNotes": "https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.21",
+        "releaseNotes": "https://github.com/pypysuper-og/kgi-us-grid-web/releases",
         "license": "https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE",
         "featureList": [
           "離線展示",
@@ -208,7 +207,9 @@
     <div class="shell bar">
       <a href="#top" class="brand" aria-label="美股網格工作台 feat. SuperPy，回到頁首"><img src="assets/symbol.svg" width="42" height="38" alt=""><span>美股網格工作台</span><em lang="en">feat. SuperPy</em></a>
       <nav id="nav" aria-label="頁面導覽">
-        <a href="#drive">網格試跑</a><a href="#tour">工作台導覽</a><a href="#modes">使用模式</a><a href="#faq">常見問題</a>
+        <a href="#drive">網格試跑</a><a href="#tour">工作台導覽</a>
+        <a href="quick.html">快速上手</a><a href="guide.html">全功能圖解</a>
+        <a href="#modes">使用模式</a><a href="#faq">常見問題</a>
       </nav>
       <a class="git" href="https://github.com/pypysuper-og/kgi-us-grid-web"><svg class="icon" aria-hidden="true" focusable="false"><use href="#github"/></svg><span>GitHub</span><svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
       <button type="button" class="menu" aria-expanded="false" aria-controls="nav" aria-label="展開導覽選單" hidden><span></span><span></span></button>
@@ -238,10 +239,14 @@
             </div>
           </div>
           <div class="actions">
-            <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r4.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
+            <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.22/US-Grid-Workbench-0.1.22-win-x64.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
             <a class="btn secondary" href="#drive" id="try-it"><svg class="icon" aria-hidden="true" focusable="false"><use href="#play"/></svg>試跑網格</a>
           </div>
-          <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span><a href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/tag/v0.1.21">v0.1.21</a><span aria-hidden="true">·</span><a href="https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE">MIT 開源</a></p>
+          <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span><a href="https://github.com/pypysuper-og/kgi-us-grid-web/blob/main/LICENSE">MIT 開源</a></p>
+          <div class="guide-shortcuts">
+            <a href="quick.html">快速上手<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html">全功能圖解<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
         </div>
         <div class="slider" hidden>
           <div class="position" role="group" aria-label="選擇特色">
@@ -324,15 +329,15 @@
         <div class="showcase">
           <div class="feature-list">
             <div class="feature selected">
-              <h3><button type="button" aria-pressed="true" aria-controls="screen-image" data-src="setup" data-caption="預覽 DEMO-01 虛構標的的格距、股數與規劃金額">預覽網格<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
+              <h3><button type="button" aria-pressed="true" aria-controls="screen-image" data-src="setup" data-guide="build" data-caption="預覽 DEMO-01 虛構標的的格距、股數與規劃金額">預覽網格<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
               <p>填入價格範圍、格數和每筆股數，儲存前先看買賣點與規劃金額。未完成的設定可以留在草稿，常用組合則能存成範本。</p>
             </div>
             <div class="feature">
-              <h3><button type="button" aria-pressed="false" aria-controls="screen-image" data-src="fill" data-caption="DEMO-01 買進 10 股後的持股、成交金額與下一格買賣價">追蹤委託與成交<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
+              <h3><button type="button" aria-pressed="false" aria-controls="screen-image" data-src="fill" data-guide="orders" data-caption="DEMO-01 買進 10 股後的持股、成交金額與下一格買賣價">追蹤委託與成交<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
               <p>送出委託後，分開看「在途委託」和「已確認持股」。想知道為什麼送單，到「委託」頁打開「送單依據」，就能核對當時的行情與預算。</p>
             </div>
             <div class="feature">
-              <h3><button type="button" aria-pressed="false" aria-controls="screen-image" data-src="ledger" data-caption="DEMO-01 成本損益頁的持股、移動平均成本與成交時間狀態">追蹤跨日成本<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
+              <h3><button type="button" aria-pressed="false" aria-controls="screen-image" data-src="ledger" data-guide="cost" data-caption="DEMO-01 成本損益頁的持股、移動平均成本與成交時間狀態">追蹤跨日成本<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button></h3>
               <p>本機帳本保留委託與成交紀錄，以美元計價，用移動加權平均法追蹤持股成本。隔天打開工作台，就能接著查同一組策略。</p>
             </div>
           </div>
@@ -340,10 +345,32 @@
             <a id="screen-link" href="assets/setup.webp" aria-label="放大工作台畫面">
               <img id="screen-image" src="assets/setup.webp" width="1800" height="1085" loading="lazy" decoding="async" alt="美股網格工作台模擬畫面，預覽 DEMO-01 虛構標的的格距、股數與規劃金額">
             </a>
-            <figcaption>工作台畫面 · DEMO-01 為虛構標的
-              <a href="assets/setup.webp" class="enlarge"><svg class="icon" aria-hidden="true" focusable="false"><use href="#expand"/></svg>放大畫面</a>
+            <figcaption><span>工作台畫面 · DEMO-01 為虛構標的</span>
+              <span class="tour-links">
+                <a href="assets/setup.webp" class="enlarge"><svg class="icon" aria-hidden="true" focusable="false"><use href="#expand"/></svg>放大畫面</a>
+                <a href="guide.html#build" id="tour-guide">看操作圖解<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></a>
+              </span>
             </figcaption>
           </figure>
+        </div>
+        <div class="guide-paths">
+          <div>
+            <h3>常用功能圖解</h3>
+            <a href="quick.html"><span>快速上手<small>從實驗室試算到建立草稿、連接 AI</small></span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html"><span>全功能圖解<small>按主題找操作步驟與畫面</small></span><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <nav aria-label="常用功能圖解">
+            <a href="guide.html#startup">啟動時會連買幾股？<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#replay">逐筆核對限價和成交價<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#flat">賣清後如何核對持股？<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#results">網格適合度怎麼算？<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#draft">把研究結果帶回工作台建草稿<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#portfolio">整併前，先比較兩組網格<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#agent">只開放 AI 做研究<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#approval">核准前先看股數上限<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#progress">核准後，到哪裡看進度？<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="guide.html#backup">在哪裡備份帳本？<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </nav>
         </div>
       </div>
       <dialog id="film" aria-labelledby="film-title">
@@ -438,8 +465,8 @@
       <div class="shell start-grid">
         <div>
           <h2 id="start-title">第一個網格，<br>從離線開始<span class="period">。</span></h2>
-          <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.21/US-Grid-Workbench-0.1.21-win-x64-r4.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
-          <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span>v0.1.21<span aria-hidden="true">·</span>ZIP</p>
+          <a class="btn primary" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases/download/v0.1.22/US-Grid-Workbench-0.1.22-win-x64.zip"><svg class="icon" aria-hidden="true" focusable="false"><use href="#download"/></svg>下載範例程式</a>
+          <p class="platform"><svg class="icon" aria-hidden="true" focusable="false"><use href="#windows"/></svg>Windows 10 / 11 x64<span aria-hidden="true">·</span>ZIP</p>
         </div>
         <div class="guide">
           <ol>
@@ -447,8 +474,9 @@
             <li><span>雙擊 <code>start.vbs</code> 開啟工作台。首次啟動需要網路，程式會自動準備執行環境。</span></li>
             <li><span>按「新增網格」選「離線展示」，預覽、儲存並啟動後，從「離線行情」輸入價格。</span></li>
           </ol>
+          <a class="text-link" href="guide.html">全功能圖解<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></a>
           <a class="text-link" href="https://github.com/pypysuper-og/kgi-us-grid-web#readme">完整使用說明<svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
-          <a class="text-link" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases">版本紀錄<svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
+          <a class="text-link" href="https://github.com/pypysuper-og/kgi-us-grid-web/releases">更新紀錄<svg class="icon" aria-hidden="true" focusable="false"><use href="#out"/></svg></a>
         </div>
       </div>
     </section>

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>美股網格工作台｜快速上手</title>
+  <meta name="description" content="從網格實驗室開始，練習帶回工作台建草稿與連接 AI Agent。">
+  <link rel="canonical" href="https://pypysuper-og.github.io/kgi-us-grid-web/quick.html">
+  <link rel="icon" href="assets/symbol.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:title" content="美股網格工作台｜快速上手">
+  <meta property="og:description" content="從網格實驗室開始，練習帶回工作台建草稿與連接 AI Agent。">
+  <meta property="og:url" content="https://pypysuper-og.github.io/kgi-us-grid-web/quick.html">
+  <meta property="og:image" content="https://pypysuper-og.github.io/kgi-us-grid-web/assets/share.jpg">
+  <link rel="stylesheet" href="guide.css">
+  <script src="guide.js" defer></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="wrap bar">
+      <h1><a class="home-link" href="index.html" title="回到美股網格工作台首頁"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#245ab8"/>
+      <stop offset="1" stop-color="#102f63"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="15" fill="url(#tile)"/>
+  <path d="M13 43 27 29 37 36 51 20" fill="none" stroke="#ffe06b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="51" cy="20" r="4" fill="#fff3b5"/>
+  <path d="M14 52h36" fill="none" stroke="#9fc7ff" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>
+</svg><span>美股網格工作台</span><small>快速上手</small></a></h1>
+      <div class="actions">
+        <span class="legend"><span class="outline"></span>黃框標示操作位置<span class="zoom"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></svg> 點圖放大</span></span>
+        <button id="find" type="button" aria-haspopup="dialog" aria-controls="catalog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>主題目錄</button>
+        <a class="back" href="index.html"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12H4m6 6-6-6 6-6"/></svg>產品首頁</a>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="selection"><nav id="topics" aria-label="選擇主題"><div data-group="research" role="group" aria-label="實驗室與 AI"><a href="#lab">開始研究</a>
+<a href="#draft">帶回工作台建草稿</a>
+<a href="#agent">連接 AI Agent</a></div></nav><aside class="context">
+      <span class="sample">虛構標的 DEMO-01 · 模擬畫面</span>
+    </aside>
+    </div>
+    <div class="lessons"><section id="lab" class="topic" data-group="research" aria-labelledby="lab-title">
+        <h2 id="lab-title">開始研究</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>從工作台開啟實驗室</h3>
+            <p>按右上角的<b>實驗室</b>，依提示登入 SuperPy 並選擇複委託帳戶。研究紀錄會在新視窗開啟。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，工作台的實驗室入口" style="--shape:8.92308;--width:612px">
+              <span class="screen">
+                <img src="assets/guide/entrances.png" width="928" height="104" loading="lazy" decoding="async" alt="工作台的實驗室入口">
+                <i aria-hidden="true" style="left:18.252%;top:22.115%;width:12.500%;height:55.769%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>新增研究或找回上次的結果</h3>
+            <p>按<b>＋ 新增研究</b>。也可以搜尋股票代號，點開先前的研究紀錄，查看設定與圖表。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究紀錄上方的新增研究與過往紀錄" style="--shape:2.42507;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/library.png" width="1780" height="734" loading="lazy" decoding="async" alt="研究紀錄上方的新增研究與過往紀錄">
+                <i aria-hidden="true" style="left:83.922%;top:16.316%;width:13.080%;height:11.512%"></i>
+                <i aria-hidden="true" style="left:2.999%;top:53.708%;width:94.002%;height:16.894%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>用日線試算</h3>
+            <p>輸入美股代號，按<b>取得並試算</b>。結果上方會顯示<b>網格適合度</b>，按<b>分數怎麼算</b>就能查看計算過程與參考資料。</p>
+            <p>想沿用這組設定，按研究結果右上角的<a href="#draft">帶回工作台建草稿</a>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，日線設定中的美股代號與取得並試算按鈕" style="--shape:2.41071;--width:1069px">
+              <span class="screen">
+                <img src="assets/guide/input.png" width="1620" height="672" loading="lazy" decoding="async" alt="日線設定中的美股代號與取得並試算按鈕">
+                <i aria-hidden="true" style="left:2.346%;top:58.583%;width:29.088%;height:10.119%"></i>
+                <i aria-hidden="true" style="left:32.421%;top:58.583%;width:11.296%;height:10.119%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>圖中的 DEMO-01 是虛構範例。使用研究結果前，請先核對資料來源、期間與風險。</p>
+          <a href="#draft">帶回工作台建草稿 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+<section id="draft" class="topic" data-group="research" aria-labelledby="draft-title">
+        <h2 id="draft-title">帶回工作台建草稿</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>找到研究結果右上角的橘色按鈕</h3>
+            <p>開啟已儲存的研究，按<b>帶回工作台建草稿</b>。若剛改過設定，請先重新試算。合成情境無法帶回。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究結果右上角的帶回工作台建草稿" style="--shape:5.59748;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/result.png" width="1780" height="318" loading="lazy" decoding="async" alt="研究結果右上角的帶回工作台建草稿">
+                <i aria-hidden="true" style="left:77.900%;top:2.516%;width:19.101%;height:22.642%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>確認格線，開啟草稿</h3>
+            <p>圖中的等比 32 格換算後，每格相差 <b>0.70 美元</b>，起始價 96.12 美元，區間為 85.62 至 108.02 美元。核對後按<b>在工作台開啟草稿</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究組合、換算後的工作台設定及在工作台開啟草稿按鈕" style="--shape:1.56398;--width:871px">
+              <span class="screen">
+                <img src="assets/guide/transfer.png" width="1320" height="844" loading="lazy" decoding="async" alt="研究組合、換算後的工作台設定及在工作台開啟草稿按鈕">
+                <i aria-hidden="true" style="left:59.486%;top:24.815%;width:37.938%;height:9.242%"></i>
+                <i aria-hidden="true" style="left:75.727%;top:86.640%;width:21.697%;height:9.242%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>在工作台確認設定</h3>
+            <p>在「新增網格」核對執行模式、每筆股數、結算幣別和停止日期。按<b>預覽網格</b>確認後，再按<b>儲存策略</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，新增網格表單中的執行模式、每筆股數和結算幣別" style="--shape:3.23774;--width:1133px">
+              <span class="screen">
+                <img src="assets/guide/fields.png" width="1716" height="530" loading="lazy" decoding="async" alt="新增網格表單中的執行模式、每筆股數和結算幣別">
+                <i aria-hidden="true" style="left:0.699%;top:35.211%;width:48.601%;height:12.453%"></i>
+                <i aria-hidden="true" style="left:50.699%;top:33.702%;width:48.601%;height:11.698%"></i>
+                <i aria-hidden="true" style="left:0.699%;top:59.740%;width:48.601%;height:12.453%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，預覽網格與儲存策略" style="--shape:3.44444;--width:246px">
+              <span class="screen">
+                <img src="assets/guide/save.png" width="372" height="108" loading="lazy" decoding="async" alt="預覽網格與儲存策略">
+                <i aria-hidden="true" style="left:5.914%;top:20.370%;width:41.935%;height:59.259%"></i>
+                <i aria-hidden="true" style="left:52.151%;top:20.370%;width:41.935%;height:59.259%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <footer>
+          <p>帶回只會開啟草稿，不會帶入模擬持股、修改原網格或送單。儲存後保持暫停。</p>
+          <a href="#agent">連接 AI Agent <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section>
+<section id="agent" class="topic" data-group="research" aria-labelledby="agent-title">
+        <h2 id="agent-title">連接 AI Agent</h2>
+        <div class="step first">
+          <div class="caption">
+            <h3><span>1</span>先選擇要開放的模式</h3>
+            <p>在工作台右上角按<b>AI</b>，先選模式和期限。圖例使用<b>行情模擬</b>。執行研究前，需登入 SuperPy 並選擇帳戶。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，工作台的 AI 按鈕" style="--shape:8.92308;--width:612px">
+              <span class="screen">
+                <img src="assets/guide/entrances.png" width="928" height="104" loading="lazy" decoding="async" alt="工作台的 AI 按鈕">
+                <i aria-hidden="true" style="left:32.476%;top:22.115%;width:7.394%;height:55.769%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="pair">
+        <div class="step">
+          <div class="caption">
+            <h3><span>2</span>只開放這次研究</h3>
+            <p>開啟<b>網格實驗室</b>，關閉<b>查看網格</b>。在「檢查權限」選<b>獨立研究</b>，確認只開放這一項後按<b>啟動 MCP</b>。讀取過往研究需另行授權。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，只開放網格實驗室，檢查獨立研究權限已選齊，執行前仍須登入選帳" style="--shape:2.11080;--width:1006px">
+              <span class="screen">
+                <img src="assets/guide/only-lab.png" width="1524" height="722" loading="lazy" decoding="async" alt="只開放網格實驗室，檢查獨立研究權限已選齊，執行前仍須登入選帳">
+                <i aria-hidden="true" style="left:67.016%;top:2.377%;width:31.933%;height:23.823%"></i>
+                <i aria-hidden="true" style="left:1.050%;top:2.377%;width:31.933%;height:23.823%"></i>
+                <i aria-hidden="true" style="left:10.630%;top:85.898%;width:16.798%;height:8.864%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，核對需要的權限後，按啟動 MCP" style="--shape:12.46667;--width:987px">
+              <span class="screen">
+                <img src="assets/guide/lab-start.png" width="1496" height="120" loading="lazy" decoding="async" alt="核對需要的權限後，按啟動 MCP">
+                <i aria-hidden="true" style="left:88.429%;top:21.433%;width:11.437%;height:59.483%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        <div class="step">
+          <div class="caption">
+            <h3><span>3</span>把連線指引交給可信任的 Agent</h3>
+            <p>按<b>複製連線指引</b>，貼給同一台電腦上能執行指令的 Agent。連線後說明研究需求，完成後到實驗室按<b>查看結果</b>。</p>
+          </div>
+          <div class="pictures">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，已接通但仍待登入選帳時，複製連線指引" style="--shape:3.31092;--width:1040px">
+              <span class="screen">
+                <img src="assets/guide/copy.png" width="1576" height="476" loading="lazy" decoding="async" alt="已接通但仍待登入選帳時，複製連線指引">
+                <i aria-hidden="true" style="left:4.315%;top:48.714%;width:13.452%;height:14.996%"></i>
+              </span>
+            </button>
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，實驗室收到 Agent 研究後的查看結果按鈕" style="--shape:5.77922;--width:1175px">
+              <span class="screen">
+                <img src="assets/guide/delivery.png" width="1780" height="308" loading="lazy" decoding="async" alt="實驗室收到 Agent 研究後的查看結果按鈕">
+                <i aria-hidden="true" style="left:60.853%;top:30.519%;width:8.674%;height:17.532%"></i>
+              </span>
+            </button>
+          </div>
+        </div>
+        </div>
+        <aside class="cap-check" aria-label="逐項檢查任務權限">
+          <div>
+            <strong>想帶入既有網格，還少什麼權限？</strong>
+            <p>改選<b>研究既有網格</b>。若只開了實驗室，還要開放「查看網格與試算」與「查詢已分配股數」。按<b>查看缺項</b>只會移到第一個缺項，由你決定是否勾選。</p>
+          </div>
+          <div class="explain">
+            <button class="shot" type="button" aria-haspopup="dialog" aria-label="放大截圖，研究既有網格時缺少查看網格與試算、查詢已分配股數，按查看缺項可定位" style="--shape:11.04348;--width:1006px">
+              <span class="screen">
+                <img src="assets/guide/task-missing.png" width="1524" height="138" loading="lazy" decoding="async" alt="研究既有網格時缺少查看網格與試算、查詢已分配股數，按查看缺項可定位">
+                <i aria-hidden="true" style="left:88.402%;top:27.420%;width:8.843%;height:43.971%"></i>
+              </span>
+            </button>
+            <p>另可選「查核與整併」或「啟動監控」。選擇任務不會變更權限。登入選帳、實單設定與本人確認仍須分別完成。</p>
+          </div>
+        </aside>
+        <footer>
+          <p>外部 Agent 可能將開放資料傳給模型服務。關閉視窗會保留連線，要撤銷請按「關閉 MCP」。登出、換帳或重啟後須重新授權。</p>
+          <a href="#lab">回到開頭 <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></a>
+        </footer>
+      </section></div></main>
+  <dialog id="catalog" aria-labelledby="catalog-title">
+    <div class="tools"><h2 id="catalog-title">主題目錄</h2><button class="close" type="button" aria-label="關閉目錄"><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <input id="query" type="search" placeholder="搜尋研究、草稿或 AI" aria-label="搜尋圖解" autocomplete="off" autofocus>
+    <nav id="results-list" aria-label="全部功能"></nav>
+    <p id="empty" role="status" hidden>找不到符合的主題，請換個關鍵字。</p>
+  </dialog>
+  <dialog id="viewer" aria-labelledby="zoom-title">
+    <div class="tools"><strong id="zoom-title"></strong><button class="close" type="button" aria-label="關閉放大圖" autofocus><svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+    <div class="detail" tabindex="0" role="region" aria-label="放大截圖"></div>
+  </dialog>
+</body>
+</html>

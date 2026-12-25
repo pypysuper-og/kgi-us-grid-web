@@ -7,10 +7,23 @@
 - [美股網格工作台](https://pypysuper-og.github.io/kgi-us-grid-web/)：繁體中文產品介紹與下載入口。
 - [網格試跑](https://pypysuper-og.github.io/kgi-us-grid-web/#drive) 使用虛構標的 DEMO-01 與模擬資料。從 100 美元起跑，每格 2 美元，每筆 10 股。可暫停或逐步查看買賣委託、成交回報、持股與網格基準的變化。
 - [工作台導覽](https://pypysuper-og.github.io/kgi-us-grid-web/#tour)：查看網格預覽、委託與成交、跨日成本的模擬畫面。
+- [快速上手](https://pypysuper-og.github.io/kgi-us-grid-web/quick.html) 依序練習網格實驗室、帶回工作台建草稿與連接 AI Agent。
+- [全功能圖解](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html) 以虛構標的 DEMO-01 和模擬資料分步介紹策略、監控、部位和帳本。
 - [30 秒無聲操作示範](https://pypysuper-og.github.io/kgi-us-grid-web/assets/grid-demo.mp4)：在工作台用虛構標的 DEMO-01 依序設定格距與股數，觀察買進和賣出回報。
 - [使用模式比較](https://pypysuper-og.github.io/kgi-us-grid-web/#modes)：離線展示由使用者輸入價格，免登入。行情模擬要登入，取得行情後仍在本機模擬撮合。正式交易另須開通相關權限、選帳、確認啟用實單、查核委託與部位，再啟動策略。
 - [常見問題](https://pypysuper-og.github.io/kgi-us-grid-web/#faq)：格距與委託、SuperPy 串接、帳本與停止監控。
 - [下載與第一次使用](https://pypysuper-og.github.io/kgi-us-grid-web/#start)：完整解壓縮 Windows 執行包後，雙擊 start.vbs。首次啟動需要網路。可先用「展示放映」觀看操作，或新增「離線展示」策略自行練習。
+
+## 常用功能圖解
+
+- [啟動跨格試算](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#startup) 用同一筆 94 美元的模擬行情，比較保留錨點、重設至起始價、限制補格及等價格重新穿越。價格仍在觸價區時，重新啟動或只放寬持股限制都不會重算已用格數。
+- [逐筆回放](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#replay) 核對同日全成紀錄、委託限價、成交價與持股。回放不會寫入帳本。
+- [賣清後核對股數](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#flat) 庫存未列出商品時，另向券商核對。補登成交與只調股數擇一。
+- [網格實驗室](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#lab) 支援登入選帳後研究日線、回看研究紀錄。[帶回工作台建草稿](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#draft) 按研究結果右上角的「帶回工作台建草稿」，核對格線，再按「在工作台開啟草稿」。這個步驟不會儲存、啟動或送單。[整併前比較](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#portfolio) 說明如何用既有庫存比較多組網格。
+- [網格適合度](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#results) 在研究結果上方按「分數怎麼算」，查看每一步符合條件的模擬路徑數和參考資料。分數不能當作獲利機率。
+- [AI Agent 授權](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#agent) 可在登入前檢查各任務缺少的權限，執行研究須先登入選帳。啟動監控另行授權。
+- [權限與整份計畫](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#approval) 未送審預覽有期限。送審後本人審閱不倒數，仍需有效授權。核准前先讀每組補格上限，再核對已觸價格數。[核准後看進度](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#progress) 說明自動對帳、本人最終確認及啟動前複查。
+- [備份帳本](https://pypysuper-og.github.io/kgi-us-grid-web/guide.html#backup) 在「更多功能」按「備份帳本」，再到帳本的 backups 資料夾查看檔案。實驗室的研究紀錄需另外保留。
 
 ## 常見問題
 
