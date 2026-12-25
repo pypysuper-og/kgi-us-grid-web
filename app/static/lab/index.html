@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="zh-Hant-TW" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="grid-lab-generation" content="/*GENERATION*/">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; worker-src 'self'; img-src data:; font-src data:; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+<title>Grid Lab ｜ 美股網格實驗室</title>
+<style>/*STYLE*/</style>
+</head>
+<body class="library">
+<section id="sessionLock" class="blank" hidden>
+ <h2>實驗室已鎖定</h2><p>請回工作台登入 SuperPy 並選定帳戶。連線完成後會重新開啟研究紀錄。</p>
+</section>
+<header class="top">
+ <div class="brand"><svg class="mark" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 46 42">
+  <g fill="#ff702a" transform="translate(12 3) skewX(-17)">
+    <path d="M0 1h9v9H0zm12 0h9v9h-9zm12 0h9v9h-9zM0 13h9v9H0zm12 0h9v9h-9zm12 0h9v9h-9zM0 25h9v9H0zm12 0h9v9h-9z"/>
+    <path fill="#fcf8f4" d="M24 25h9v9h-9z"/>
+  <g aria-hidden="true" transform="translate(25.8 25.45) scale(.15)" fill="none" stroke="#762f0b" stroke-opacity=".42" stroke-width="2.55" stroke-linejoin="miter" stroke-linecap="butt"><path d="M18 49V3L30 11L18 19 M6 37L30 21V42 M15 15L6 21L30 37 M6 21V42"/><path d="M6 42H30 M10 49H26"/></g></g>
+</svg><div><h1>美股網格實驗室</h1><em lang="en">Grid Lab</em></div></div>
+ <div class="topActions">
+ <span class="offline"><i aria-hidden="true"></i>僅供研究</span>
+ <button type="button" id="theme" aria-label="切換明暗主題"></button>
+ <button type="button" id="guide">使用說明</button>
+ <button type="button" id="historyOpen">研究紀錄</button>
+ <button type="button" id="historyClose" hidden>回到目前研究</button>
+  <button type="button" id="export" disabled>研究報表 <span aria-hidden="true">↗</span></button>
+  <button type="button" id="gridOpen" aria-haspopup="dialog" aria-controls="gridDialog" disabled>
+   <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9zM13 2v7h7M9 15h6m-3-3v6"/></svg>
+   <span id="gridAction">帶回工作台建草稿</span>
+  </button>
+ </div>
+</header>
+<div id="delivery" hidden role="status">
+ <span id="deliveryText"></span>
+ <button type="button" id="deliveryOpen">查看結果</button>
+ <button type="button" id="deliveryLater" class="link">稍後</button>
+</div>
+<section id="historyDialog" aria-labelledby="historyTitle">
+ <div class="cover libraryHead">
+  <div><h2 id="historyTitle" tabindex="-1">研究紀錄<span class="period">。</span></h2>
+   <p>選擇一筆研究，或從新的標的開始。</p></div>
+  <div class="study-actions">
+   <button id="intradayOpen" type="button" aria-haspopup="dialog">啟動試算與逐筆回放</button>
+   <button id="newStudy" class="primary" type="button" aria-haspopup="dialog">＋ 新增研究</button>
+  </div>
+ </div>
+ <div class="libraryBody">
+  <div class="historyTools">
+   <input id="historySearch" type="search" maxlength="40" placeholder="搜尋代號、日期或研究編號" aria-label="搜尋代號、日期或研究編號">
+   <select id="historyOrigin" aria-label="篩選研究者"><option value="">全部研究</option><option value="manual">手動</option><option value="agent">AI Agent</option></select>
+  </div>
+  <p class="hint" id="historyState" role="status">讀取本機紀錄…</p>
+  <div id="historyRows"></div>
+  <div id="historyEmpty" hidden>
+   <h3>建立第一份研究</h3>
+   <p>按右上角「新增研究」輸入美股代號，或先用歷史行情練習。</p>
+   <button id="exampleStudy" type="button">開啟 AAPL 教學範例</button>
+  </div>
+  <div class="historyPager">
+   <button id="historyPrevious" type="button" disabled>上一頁</button>
+   <span id="historyPage"></span><button id="historyNext" type="button" disabled>下一頁</button>
+  </div>
+ </div>
+</section>
+<div class="cover">
+  <div id="identity"><h2>網格實驗<span class="period">。</span></h2><div class="meta">本機計算　／　歷史日線</div></div>
+  <button type="button" id="fitOpen" aria-haspopup="dialog" aria-controls="modal" hidden>
+    <span class="fitNumber"><b id="fitValue"></b><small id="fitScale"> / 100</small></span>
+    <span class="fitCaption">
+      <span><strong id="fitLabel">網格適合度</strong><span class="fitLink">分數怎麼算 <span aria-hidden="true">›</span></span></span>
+      <span id="fitStatus"></span>
+    </span>
+  </button>
+  <div id="experimentTools">
+    <button type="button" id="inputOpen" class="primary" aria-haspopup="dialog"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M1 5h4m4 0h10M1 15h10m4 0h4"/><circle cx="7" cy="5" r="2.2"/><circle cx="13" cy="15" r="2.2"/></svg>實驗設定</button>
+    <span id="stale" role="status" hidden>設定待套用，顯示上次結果</span>
+    <div class="hint" id="saveState" role="status"></div>
+    <button id="saveAgain" class="link" type="button" hidden>重新儲存</button>
+  </div>
+  <div id="recordPanel" hidden>
+    <strong id="recordTitle"></strong>
+    <div class="row"><button id="recordOpen" type="button" aria-haspopup="dialog">檢視設定</button>
+    <button id="returnExperiment" type="button" class="primary">回到我的實驗</button></div>
+  </div>
+</div>
+<noscript>實驗室需要 JavaScript，請用工作台、Chrome 或 Edge 開啟。</noscript>
+<main>
+ <section class="workspace" id="workspace" aria-label="研究結果">
+  <div id="busy" class="blank"><h2>新增研究</h2><p>在「實驗設定」選擇資料來源與標的。</p></div>
+  <article id="research" hidden>
+   <nav id="steps" aria-label="研究步驟"></nav>
+   <div id="stage"></div>
+    <nav id="studyActions" aria-label="圖表明細與方法"></nav>
+  </article>
+ </section>
+</main>
+<footer>僅供學術研究、教學示範與交流，不構成投資建議。歷史與模擬結果不代表未來績效。<span>Grid Lab 1.1 · 美股日線</span></footer>
+<dialog id="control" aria-labelledby="setupTitle">
+  <div class="panelHead">
+    <h2 id="setupTitle">實驗設定</h2>
+    <div class="row"><button id="reset" class="link" type="button">還原預設</button>
+    <button type="button" id="setupClose">關閉</button></div>
+  </div>
+  <nav id="setupNav" aria-label="設定分類">
+    <button type="button" aria-controls="dataPane" aria-pressed="true">資料與標的</button>
+    <button type="button" aria-controls="positionPane" aria-pressed="false">持股與股數</button>
+    <button type="button" aria-controls="modelPane" aria-pressed="false">期間與模型</button>
+    <button type="button" aria-controls="riskPane" aria-pressed="false">資金與風險</button>
+  </nav>
+  <form id="setup">
+   <fieldset id="inputs">
+    <section id="dataPane">
+   <label>資料來源<select id="source"><option value="superpy">SuperPy · 美股日線</option><option value="apple">歷史教學樣本 · AAPL</option><option value="csv">匯入本機 CSV</option><option value="range">合成情境 · 區間震盪</option><option value="trend">合成情境 · 持續上漲</option><option value="shock">合成情境 · 急跌跳空</option></select></label>
+   <div id="dailyBox" hidden>
+    <label for="dailySymbol">美股代號</label>
+    <div class="daily-row">
+     <input id="dailySymbol" maxlength="15" placeholder="例如 AAPL" autocomplete="off" spellcheck="false" autocapitalize="characters">
+     <button type="button" id="fetchDaily">取得日線</button>
+    </div>
+    <span class="hint" id="dailyNote" role="status"></span>
+   </div>
+   <div id="fileBox" hidden>
+    <input type="file" id="file" accept=".csv,.tsv,.txt,text/csv" aria-label="選擇日線 CSV">
+    <div class="row wrap"><button type="button" id="template" class="link">下載 CSV 範例</button><button type="button" id="format" class="link">欄位說明</button></div>
+    <label id="noSymbol" hidden>輸入檔案對應的代號<input id="ticker" maxlength="15" placeholder="例如 MSFT" autocomplete="off" spellcheck="false"></label>
+    <label id="multi" hidden>標的代號<select id="pick"></select></label>
+    <label>日線涵蓋時段<select id="session"><option value="unknown">未確認</option><option value="regular">一般交易時段</option><option value="extended">含延長時段，已統一</option></select></label>
+    <label>價格口徑<select id="basis"><option value="unknown">未確認，僅供探索</option><option value="raw">未調整，已核對分割</option><option value="split">開高低收同步調整分割</option><option value="total">含股息調整的歷史價</option></select></label>
+   </div>
+   <div id="fileMeta" class="hint"></div>
+   <label>估計日（取當天收盤）<select id="asOf" required></select></label>
+   <button id="past" class="link" type="button">選一段已知結果的行情</button>
+    </section>
+    <section id="positionPane" hidden>
+      <label>每次股數<input id="fixedQuantity" type="number" min="1" max="1000000" step="1" placeholder="留空依資金及格數換算"></label>
+      <label>起始持股<input id="initialInventory" type="number" min="0" max="150000000" step="1" placeholder="留空以半數資金買入整股"></label>
+      <small>研究總資產含持股市值。以估計日收盤價計算剩餘現金，不查詢券商可用餘額。</small>
+      <div class="row wrap"><button id="readGrids" type="button">唯讀帶入既有網格</button><button id="clearGrids" class="link" type="button" hidden>取消帶入</button></div>
+      <label id="targetLabel" hidden>預計保留的網格<select id="researchTarget"></select></label>
+      <div id="researchGrids" hidden></div>
+      <small id="gridSelection" role="status">可選同標的的一組或多組網格。只加總不同批的持股，請排除重複登記。</small>
+    </section>
+    <section id="modelPane" hidden>
+    <label>回看期<select id="lookback" data-num><option value="auto">自動 · 最長 252 日</option><option value="14">14 日</option><option value="21">21 日</option><option value="42">42 日</option><option value="63">63 日</option><option value="126">126 日</option><option value="252">252 日</option><option value="504">504 日</option></select></label>
+    <label>模擬期間<select id="horizon" data-num><option value="5">5 日</option><option value="10">10 日</option><option value="20" selected>20 日</option><option value="40">40 日</option><option value="60">60 日</option></select></label>
+   <label>價格路徑模型<select id="model"><option value="bootstrap">歷史區塊重抽樣</option><option value="garch">GARCH(1,1) 波動模型</option></select></label>
+   <label>網格區間<select id="band"><option value="path">期間最高與最低分位數</option><option value="center">起始價 ± 最大偏離分位數</option><option value="equal">同寬區間，起始價置中</option><option value="terminal">期末收盤分位數</option></select></label>
+    <label>路徑條數<select id="paths" data-num><option value="1000">1,000</option><option value="2000">2,000</option><option value="5000" selected>5,000</option><option value="10000">10,000</option><option value="20000">20,000</option></select></label>
+    <label>目標涵蓋率<select id="coverage" data-num><option value="80">80%</option><option value="90" selected>90%</option><option value="95">95%</option><option value="99">99%</option></select></label>
+    <label>亂數種子<input type="number" id="seed" data-num value="314159" min="1" max="4294967295" step="1" required></label>
+    <label id="blockLabel">平均區塊長度（日）<input type="number" id="block" data-num value="5" min="1" max="63" step="1" required></label>
+    </section>
+    <section id="riskPane" hidden>
+    <label>模擬總資產（美元，含持股）<input id="capital" data-num type="number" min="1" max="1000000000" step="0.01" value="10000" required></label>
+    <label>格線類型<select id="grid"><option value="both">等差與等比</option><option value="linear">只比等差</option><option value="log">只比等比</option></select></label>
+    <label>單邊成本 (bp)<input type="number" id="bps" data-num value="5" min="0" max="500" step="0.1" required></label><label>每單最低 ($)<input type="number" id="minFee" data-num value="0" min="0" max="1000" step="0.01" required></label>
+    <label>回撤警戒值 (%)<input type="number" id="drawdown" data-num value="15" min="0.1" max="100" step="0.1" required></label>
+    <label>可接受的回撤超標機率 (%)<input type="number" id="probability" data-num value="10" min="0" max="100" step="0.1" required></label>
+    <label>可接受的資金吃緊機率 (%)<input type="number" id="maxFull" data-num value="25" min="0" max="100" step="0.1" required></label>
+    <small>1 bp = 0.01%。依成交額比例和最低費用兩者取高。可在「持股與股數」固定每次股數或帶入既有網格。</small>
+    <small>資金吃緊指收盤時的現金連一格都買不起，包含須付的成本。</small>
+    </section>
+   </fieldset>
+    <div id="runTools">
+      <div class="runSummary">
+   <div id="status" class="hint" role="status" aria-live="polite"></div>
+   <progress id="progress" max="100" value="0" hidden></progress>
+   <div id="error" role="alert" hidden></div>
+    <button id="fitLookback" type="button" class="link" hidden>改用自動回看期</button>
+      </div>
+   <div class="actions"><button id="run" class="primary" type="submit">開始實驗</button><button id="cancel" type="button" hidden>取消</button></div>
+    </div>
+  </form>
+</dialog>
+<dialog id="recordDialog" aria-labelledby="recordHeading">
+  <div class="panelHead"><h2 id="recordHeading">研究設定</h2><button type="button" id="recordClose">關閉</button></div>
+  <div class="recordMeta"><span class="hint" id="recordTime"></span><button type="button" id="recordOther" class="link">其他紀錄</button></div>
+  <dl id="recordFacts"></dl>
+  <p id="recordNote" class="hint"></p>
+</dialog>
+<dialog id="gridDialog" aria-labelledby="gridTitle">
+ <div class="panelHead"><h2 id="gridTitle">預覽工作台草稿</h2><button id="gridClose" type="button">關閉</button></div>
+ <div class="gridChoice">
+  <div><h3 id="gridSymbol"></h3><p class="hint" id="gridDate"></p></div>
+  <label>帶入的組合<select id="gridCandidate"></select></label>
+ </div>
+ <dl id="gridFacts" hidden></dl>
+ <div id="gridStartup" hidden></div>
+ <p class="hint" id="gridWarning" role="status"></p>
+ <p id="gridMergeNote" hidden></p>
+ <div class="gridControl">
+  <p id="gridDraftNote">只帶入設定，不會修改原網格、啟動監控或送單。請到工作台核對後再儲存。</p>
+  <button type="button" id="gridSend" class="primary" aria-describedby="gridDraftNote" disabled>在工作台開啟草稿</button>
+ </div>
+</dialog>
+<dialog id="modal" aria-labelledby="modalTitle">
+  <div class="panelHead"><h2 id="modalTitle"></h2><button id="close" type="button" aria-label="關閉對話框">關閉</button></div>
+  <div id="dialogBody" class="reader"></div>
+  <div class="readerNav" id="modalPager" hidden>
+    <button type="button" data-previous>上一頁</button><span role="status"></span><button type="button" data-next>下一頁</button>
+  </div>
+</dialog>
+<div id="reportBar" hidden><button id="back" type="button">← 回實驗室</button><div class="row wrap"><button id="json" type="button">下載 JSON</button><button id="savePage" type="button">儲存網頁報表</button><button class="primary" id="print" type="button">列印或另存 PDF</button></div></div>
+<section id="reportViewer" hidden aria-label="報表預覽">
+  <div class="readerNav" id="reportPager">
+    <select id="reportSheet" aria-label="報表章節"></select>
+    <button type="button" data-previous>上一頁</button><span role="status"></span><button type="button" data-next>下一頁</button>
+  </div>
+  <div id="reportPage" class="reader"></div>
+</section>
+<article id="printView"></article>
+<script type="text/plain" id="fontLicense">/*OFL*/</script>
+<dialog id="intradayDialog" aria-labelledby="intradayTitle">
+ <div class="intraday-head"><h2 id="intradayTitle">啟動試算與逐筆回放</h2><button id="intradayClose" type="button">關閉</button></div>
+ <p>獨立於日線研究。這裡只做情境比較，不會修改網格、帳本或啟動監控。</p>
+ <div class="intraday-source"><label>帶入網格<select id="intradayGrid"><option value="">手動輸入</option></select></label>
+  <button type="button" id="intradayRefresh">重新帶入</button></div>
+ <div id="intradayFields"></div>
+ <p id="intradayBasis"></p>
+ <details id="intradayFile"><summary>盤中逐筆回放 · 貼入已全成的紀錄</summary>
+  <p>每行一筆，依同日時間排序。可貼上時間、觸發行情、限價、成交價，用逗號或 Tab 分隔。也可直接貼上包含成交前錨點的交接表格。每筆股數按上方設定。</p>
+  <textarea id="intradayRows" aria-label="逐筆成交紀錄" spellcheck="false" rows="5" placeholder="09:31:00,98.00,98.00,97.95"></textarea>
+  <p>回放只核對逐格觸價和已全成的限價推進，未模擬部分成交或券商排隊。清空紀錄即可回到固定行情試算。</p>
+ </details>
+ <div class="intraday-actions"><button id="intradayRun" class="primary" type="button">試算啟動情境</button>
+  <span id="intradayError" role="alert"></span></div>
+ <div id="intradayResults" aria-live="polite"></div>
+</dialog>
+<script src="/static/startup-view.js"></script>
+<script src="/static/lab/history.js"></script>
+<script src="/static/lab/intraday.js"></script>
+</body>
+</html>

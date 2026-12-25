@@ -7,6 +7,7 @@ import threading
 import uuid
 import webbrowser
 
+from . import taskbar
 from .desktop import DesktopHost, webview2_version
 
 
@@ -49,8 +50,14 @@ class TauriHost(DesktopHost):
         self.send(action="activate")
         return {"activated": True}
 
+    def notify_review(self):
+        if not self.loaded.is_set() or self.allow_close or not self.child or self.child.poll() is not None:
+            return "unavailable"
+        return taskbar.notify(self.child.pid)
+
     def on_loaded(self):
         self.loaded.set()
+        self.bind_review_attention()
         self.app.state.desktop_ready = True
         self.service.audit.emit("desktop_ready", renderer="tauri-webview2")
         self.window.run_js("window.setWorkbenchHidden && window.setWorkbenchHidden(" + json.dumps(self.minimized) + ")")

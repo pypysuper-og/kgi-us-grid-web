@@ -52,7 +52,10 @@ function updateRecoveryConfirmation(){
  const waiting=controls.filter(control=>control.value===recoveryUnselected).length;
  const deferred=controls.filter(control=>control.value==="").length;
  $("recovery-selection-note").textContent=recoveryPlan?(waiting?`還有 ${waiting} 筆委託，請選擇券商單或保留待處理。`:deferred?`已保留 ${deferred} 筆待處理，對應策略會保持暫停。`:""):"";
- $("recovery-confirm").disabled=recoveryBusy||!recoveryPlan||waiting>0;
+ const held=new Set((recoveryPlan?.inventory??[]).filter(group=>group.pending_original).map(group=>group.symbol));
+ const targets=(recoveryPlan?.strategies??[]).filter(s=>s.status!=="active");
+ const allHeld=targets.length>0&&targets.every(s=>s.mode==="live"&&held.has(s.symbol)&&!s.orders.length);
+ $("recovery-confirm").disabled=recoveryBusy||!recoveryPlan||waiting>0||allHeld;
  for(const button of $("recovery-body").querySelectorAll("[data-adjustment-start]"))
   button.disabled=recoveryBusy||recoveryApplying||!recoveryPlan;
 }
@@ -72,7 +75,8 @@ function recoveryInventory(group){
   else rows.push(["未分配持股",`${difference} 股`]);
  }
  section.append(table(["持股歸屬","股數"],rows));
- if(held==null)section.append(el("p","券商庫存待確認，請重新查核。","help"));
+ if(group.pending_original)section.append(el("p","同商品的原委託成交明細仍待核對。請稍後按「重新查核」，核對成交與持股後再確認。","notice"));
+ else if(held==null)section.append(el("p","券商庫存待確認，請重新查核。","help"));
  else if(held===allocated&&!group.pending)section.append(el("p","庫存核對一致","help"));
  else if(!group.pending&&state.position_adjustment_supported&&recoveryContext.ids.length===1){
   const context=recoveryContext,id=context.ids[0];
@@ -113,6 +117,8 @@ async function loadRecovery(){
    const active=s.status==="active";
    const orders=active?[]:s.orders;
    card.append(el("h3",`${s.name} · ${modeNames[s.mode]}`),el("p",`本策略持股 ${s.local_quantity} 股 · ${active?"已在監控中":`待配對委託 ${orders.length} 筆`}`));
+   if(context.start&&!active)card.append(s.startup?StartupView.panel(s.startup,{mode:s.mode}):
+     el("p","跨格待估 · 配對舊委託可能改變錨點與持股。對帳後依新行情試算，未預見的實單跨多格會先暫停請你確認。","notice"));
    for(const o of orders){
     const group=el("div",undefined,"recovery-order"),label=el("label",`${o.side==="buy"?"買進":"賣出"} ${o.quantity} 股 × ${o.price}；本地建立 ${timeLabel(o.created_at)}`);
     const select=el("select");select.dataset.recoveryOrder=o.id;select.setAttribute("aria-label",`配對 ${s.name} 委託`);

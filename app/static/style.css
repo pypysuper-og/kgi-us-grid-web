@@ -55,6 +55,9 @@ p.muted { margin:3px 0 0; font-size:calc(11px * var(--ui-scale,1)); }
 #adjustment-dialog { width:880px; overflow-wrap:anywhere; }
 #adjustment-dialog.quantity-only { width:490px; }
 .quantity-only #adjustment-summary { line-height:1.6; }
+.quantity-only .adjustment-evidence { margin:5px 0 8px; color:var(--cyan); }
+.quantity-only #adjustment-extra-label:not([hidden]) { display:flex; align-items:flex-start; margin:14px 0 4px; gap:8px; line-height:1.65; cursor:pointer; }
+.quantity-only #adjustment-extra { flex:none; margin-top:4px; }
 .quantity-only .adjustment-tools:has(> :not([hidden])) { margin:10px 0 0; gap:16px; }
 .quantity-only :is(#adjustment-refresh,#adjustment-toggle) { background:transparent; border:0; color:#a4d4ff; font-size:.95rem; font-weight:500; padding:4px 0; }
 .quantity-only :is(#adjustment-refresh,#adjustment-toggle):hover { text-decoration:underline; color:#fff; }
@@ -352,6 +355,13 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.7 Consolas,monos
 .more-menu-icon{font-size:22px;line-height:1}.more-menu-arrow{font-size:14px;line-height:1}.more-menu[open] .more-menu-arrow{transform:rotate(180deg)}
 .more-actions{position:absolute;right:0;top:calc(100% + 8px);z-index:20;min-width:244px;max-width:calc(100vw - 24px);max-height:70vh;box-sizing:border-box;overflow:auto;padding:10px;background:#1b2224;border:1px solid #789b9d;border-radius:5px;box-shadow:0 8px 24px #000b;display:grid;gap:8px}
 .more-action-row{display:flex;align-items:center;gap:8px}
+#backup-summary{display:grid;gap:5px;width:min(300px,70vw);min-width:0;line-height:1.5;background:#101c20;padding:9px 12px;border-left:3px solid #55bfb8;color:#ddebea;font-size:.9rem;text-align:left;white-space:pre-line;overflow-wrap:anywhere}
+#backup-summary strong{color:var(--cyan)}
+#backup-banner,#editor-upgrade{display:flex;align-items:center;gap:8px;flex:none;padding:7px 12px;color:#ffe1a0;background:#2c2419;border-left:3px solid #e9ad46;font-size:.94rem;line-height:1.5}
+#editor-upgrade{margin:8px 0}
+#backup-banner span,#editor-upgrade span{flex:1;min-width:0;overflow-wrap:anywhere}
+#editor-upgrade button,#backup-banner button{flex:none;padding:5px 10px}
+@media(max-width:660px){#backup-banner,#editor-upgrade{flex-wrap:wrap}#backup-banner span,#editor-upgrade span{flex:1 0 100%}}
 .more-action-row>button:not(.help-trigger){flex:1;min-width:0;text-align:left;white-space:nowrap}
 .more-action-row>.help-trigger{flex:0 0 28px;width:28px;height:28px;min-width:28px;min-height:28px;padding:0;margin:0;border-radius:50%;line-height:1;text-align:center}
 .more-action-row>.help-trigger:hover{background:#285052;border-color:#a2eeee}

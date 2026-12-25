@@ -10,6 +10,8 @@ from .models import StrategyInput, utcnow
 
 FORMAT = "kgi-us-grid-strategies"
 VERSION = 2
+STARTUP_VERSION = 3
+STARTUP_FIELDS = {"startup_policy", "startup_max_levels"}
 # Fixed allowlist; v2 permits an unset holding cap. v1 keeps its original contract.
 PORTABLE_FIELDS = {
     "name", "symbol", "mode", "direction", "start_price", "gap", "gap_unit",
@@ -42,9 +44,10 @@ def export_parameters(core, selections):
         if row["revision"] != selection["revision"]:
             raise ValueError("策略參數已變更，請重新整理後再匯出")
         safe = reusable_params(params.model_dump(mode="json"))
-        entries.append({"params": {k: v for k, v in safe.items() if k in PORTABLE_FIELDS}})
+        entries.append({"params": {k: v for k, v in safe.items() if k in PORTABLE_FIELDS | STARTUP_FIELDS}})
         seen.add(sid)
-    return {"format": FORMAT, "version": VERSION, "export_id": uuid.uuid4().hex,
+    version = STARTUP_VERSION if any(STARTUP_FIELDS.intersection(e["params"]) for e in entries) else VERSION
+    return {"format": FORMAT, "version": version, "export_id": uuid.uuid4().hex,
             "exported_at": utcnow().isoformat(), "strategies": entries}
 
 
@@ -60,7 +63,7 @@ def preview_rows(core, document):
         required = {"format", "version", "export_id", "strategies"}
         if not isinstance(document, dict) or not required <= set(document) or set(document) - required - {"exported_at"}:
             raise ValueError("不是支援的策略檔案；請使用本程式匯出的JSON或舊版策略陣列")
-        if document["format"] != FORMAT or type(document["version"]) is not int or document["version"] not in {1, VERSION}:
+        if document["format"] != FORMAT or type(document["version"]) is not int or document["version"] not in {1, VERSION, STARTUP_VERSION}:
             raise ValueError("不支援的策略檔案格式或版本")
         if not isinstance(document["export_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", document["export_id"]):
             raise ValueError("策略檔案識別不符")
@@ -83,7 +86,8 @@ def preview_rows(core, document):
                 if not isinstance(record, dict) or set(record) != {"params"}:
                     raise ValueError("每組只能包含策略參數")
                 values = record["params"]
-                if not isinstance(values, dict) or set(values) - PORTABLE_FIELDS:
+                allowed = PORTABLE_FIELDS | STARTUP_FIELDS if document["version"] == STARTUP_VERSION else PORTABLE_FIELDS
+                if not isinstance(values, dict) or set(values) - allowed:
                     raise ValueError("含不支援欄位；不接受庫存、成本、帳戶或執行狀態")
                 if document["version"] == 1 and values.get("max_inventory") is None:
                     raise ValueError("版本1策略檔案必須明確提供持股上限")

@@ -73,6 +73,7 @@ class SimulationExit:
         if current != plan["fingerprint"]:
             raise ValueError("策略、部位、成本或模擬帳本已變更，請重新預覽")
         c.audit.require_writable()
+        c.before_agent_commit()
         completed, clock = c.store.ledger_time(view["mode"])
         receipt = {**view, "operation_id": operation_id, "version": version, "applied": True,
                    "already_applied": False, "completed_at": completed}

@@ -82,6 +82,10 @@ const WorkspaceView = (() => {
   return {short:c.state==="checking"?"校時中":"使用電腦時間",tone:c.state==="checking"?"neutral":"warn",
    detail:(issues[c.state]||"尚無有效的校時結果")+"，目前使用電腦時間。"+(c.state==="checking"?"":"請確認電腦日期與時間，工作台會自動重試。")};
  }
+ function agentGroup(s,state){
+  return s.status==="paused"&&state.agent?.enabled&&state.agent.live_groups?.find(g=>
+    g.grids.some(t=>t.id===s.id&&t.revision===s.revision));
+ }
  function describeStrategy(s,state,now=Date.now(),backendLost=false) {
   if(s.mode!=="demo")now=marketNow(state,now);
   const p=s.params,position=(state.report?.rows||[]).find(r=>r.strategy_id===s.id),grid=gridModel(p,s.anchor,position?.quantity??p.initial_inventory);
@@ -115,6 +119,12 @@ const WorkspaceView = (() => {
    if(recovery?.state==="retry_wait")return result("recovery_wait","等待下一次自動查核",`${s.reason||recovery.message||""} 第 ${recovery.attempt} 次查核未通過；${recovery.retry_at?`下次 ${new Date(recovery.retry_at).toLocaleString("zh-TW",{hour12:false})} 自動查核；`:""}差異排除後自動恢復。`,"waiting");
    if(recovery?.state==="connection_wait")return result("recovery_connection","等待券商重連後查核",s.reason||"","waiting");
    if(recovery?.state==="manual")return result("manual","已交由您處理，背景自動恢復已停止",s.reason||"請核對委託及庫存。","warning");
+   const group=agentGroup(s,state);
+   if(group){
+    const stage={checking:"整批對帳中",rechecking:"整批複查中",discrepancy:"整批待核對",live_settings:"待實單設定",ready_to_check:"待重新查核",final_confirmation:"整批待最終確認"};
+    return result("agent_review",stage[group.stage]||"AI 計畫待確認","尚未啟動，請從上方 AI 進度列繼續。","waiting");
+   }
+   if(state.startup_limits?.[s.id]?.needs_review)return result("startup_review","啟動跨格待本人確認",s.reason||"請重新檢視首筆方向與可能股數，確認後才會啟動。","warning");
    if(s.mode==="live"&&!s.reconciled)return result("reconcile",s.run_id?"待查核・待啟動":"待啟動・需查核",s.reason||"按「查核並啟動」核對委託及持股。");
    if(s.mode==="live"&&s.reconciled&&!s.reason)return result("paused","已對帳・待啟動","按「啟動」並確認正式監控。");
    return result(s.reconciled?"paused":"reconcile",s.reconciled?"等待手動啟動":"策略暫停，等待對帳與確認",s.reason||"儲存參數不會自動啟動策略。");
@@ -197,6 +207,8 @@ const WorkspaceView = (() => {
    if(pending.some(o=>o.unknown)){action="reconcile";reason="委託結果未明，請查核原單與庫存";}
    else if(["checking","retry_wait","connection_wait"].includes(recovery?.state))continue;
    else if(systemStatus(s,state)){action="system";const d=describeStrategy(s,state);reason=d.title+"；"+d.detail;}
+   else if(agentGroup(s,state))continue;
+   else if(state.startup_limits?.[s.id]?.needs_review){action="startup_review";reason=s.reason||"請重新確認啟動跨格試算";}
    else if(!s.reconciled){action="reconcile";reason=s.reason||"尚未完成庫存與委託核對";}
    else if(s.status==="active"){
     const d=describeStrategy(s,state);
@@ -209,6 +221,6 @@ const WorkspaceView = (() => {
   return items;
  }
  function pollingDelays(hidden,loginBusy,diagnosticOpen){return hidden?{state:5000,diagnostics:5000}:{state:1200,diagnostics:loginBusy||diagnosticOpen?500:3000};}
- return {gridModel,pendingOrders,systemStatus,displayQuote,describeStrategy,marketNow,clockLabel,setText,summaryNode,updateSummary,drawGrid,attentionItems,pollingDelays};
+ return {agentGroup,gridModel,pendingOrders,systemStatus,displayQuote,describeStrategy,marketNow,clockLabel,setText,summaryNode,updateSummary,drawGrid,attentionItems,pollingDelays};
 })();
 if(typeof module!=="undefined")module.exports=WorkspaceView;

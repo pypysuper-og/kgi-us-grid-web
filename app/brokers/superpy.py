@@ -1,6 +1,7 @@
 from contextlib import redirect_stdout, redirect_stderr, contextmanager, nullcontext
 from datetime import datetime, timezone
 from importlib.metadata import version
+from math import inf
 import threading
 import re
 from zoneinfo import ZoneInfo
@@ -8,7 +9,9 @@ from types import SimpleNamespace
 from collections import Counter, deque
 import time
 from ..audit import ScreenStream, observed, broker_reference
-from .order_diagnostics import error_catalog, normalize_rows
+from .order_diagnostics import (
+    canceled_remainder, duplicate_references, error_catalog, normalize_rows, side, text,
+)
 from .snapshot_transport import SnapshotTransport
 
 from ..models import ET, Quote, decimal, utcnow
@@ -24,6 +27,37 @@ def shares(value):
     if qty < 0 or qty != int(qty):
         raise ValueError("券商股數必須為非負整數")
     return int(qty)
+
+
+def execution_details(deals):
+    """SuperPy 2.1.5 supplies a sequence for live fills only, scoped to this order."""
+    seen, result = set(), []
+    for deal in list(deals):
+        seq = text(field(deal, "reportseq"))
+        if seq:
+            if seq in seen:
+                continue
+            seen.add(seq)
+        result.append(deal)
+    return result
+
+
+def execution_value(direction, limit, executions):
+    """Check each execution before combining it with any price improvement."""
+    try:
+        cap = decimal(limit) if limit is not None else None
+        total = decimal(0)
+        for quantity, price in executions:
+            n, px = shares(quantity), decimal(price)
+            if not n or px <= 0:
+                raise ValueError("逐筆成交股數與價格必須為正數，請重新查核")
+            if cap is not None and (cap <= 0 or direction not in {"buy", "sell"}
+                                    or (px > cap if direction == "buy" else px < cap)):
+                raise ValueError("逐筆成交價與委託限價不符，請查單並重新對帳")
+            total += n * px
+        return total
+    except (ArithmeticError, TypeError, KeyError) as exc:
+        raise ValueError("逐筆成交量價不完整，請查單並重新對帳") from exc
 
 
 def enum_name(value):
@@ -89,6 +123,14 @@ def quote_time(value):
             return None, None
 
 
+class DispatchNotSent(ValueError):
+    """Only raised by a local check before SDK admission."""
+
+
+class ReleasedOrderDeal(DispatchNotSent):
+    """A previous zero-fill order was reported traded before SDK admission."""
+
+
 class RejectionDispatchChanged(ValueError):
     """The post-rejection order was stopped before handing it to the SDK."""
 
@@ -115,28 +157,137 @@ class SuperPyBroker:
         self.submitted = {}
         self.order_events = deque(maxlen=200)
         self.order_updates = Counter()
-        self.deal_identities = set()
+        # Recent unbound reports can precede the SDK returning an identity.
+        # A local order's evidence has its own lifetime, independent of this cache.
+        self.deal_identities = {}
+        self.local_references = {}
+        self.local_deals = {}
+        # A link transfers an observation, never ownership or a ledger posting.
+        self.number_links = {}
+        self.unnumbered = {}
+        self.number_hints = {}
+        self.execution_sequences = {}
+        self.account_orders = lambda account, broker_id: ()
+        self.unidentified_deals = set()
         self.deal_history_complete = True
         self.order_generation = 0
+        self.before_order_reset = lambda: None
         self.snapshot_transport = SnapshotTransport()
         self.sdk_operation = lambda operation: None
         self.authorize_dispatch = lambda action: None
-        self.dispatch_guard = self._standalone_dispatch_guard
-
-    @contextmanager
-    def _standalone_dispatch_guard(self, action):
-        self.authorize_dispatch(action)
-        yield
+        self.dispatch_guard = lambda action: nullcontext()
 
     def reset_order_session(self):
         with self.connection_lock:
+            # Retire callbacks before handing their final observations to the
+            # service actor. No database work or SDK calls under this lock.
             self.order_generation += 1
+        if self.deal_identities or self.local_deals or self.number_hints:
+            self.before_order_reset()
+        with self.connection_lock:
             self.submitted.clear()
             self.order_events.clear()
             self.order_updates.clear()
             self.deal_identities.clear()
+            self.local_references.clear()
+            self.local_deals.clear()
+            self.number_links.clear()
+            self.unnumbered.clear()
+            self.number_hints.clear()
+            self.execution_sequences.clear()
+            self.unidentified_deals.clear()
             self.deal_history_complete = True
             self.dirty.clear()
+
+    def take_order_updates(self):
+        # Test and consume atomically with on_event. A newer callback wakes the next tick.
+        with self.connection_lock:
+            dirty = self.dirty.is_set()
+            self.dirty.clear()
+            return dirty
+
+    @staticmethod
+    def _references(org, bid):
+        # IDs and original sequences have separate namespaces.
+        return {(i, value) for i, value in enumerate((org, bid)) if value}
+
+    def watch_orders(self, orders):
+        """Register known references on the service actor, never read SQLite in a callback."""
+        with self.connection_lock:
+            new = set()
+            for order in orders:
+                terms = (order["symbol"], order["side"]) if order.get("symbol") else None
+                for ref in self._references(order["broker_org"], order["broker_id"]):
+                    if ref not in self.local_references:
+                        new.add(ref)
+                        self.local_references[ref] = terms
+                    elif terms:
+                        self.local_references[ref] = terms
+                hint = order.get("execution_hint", {})
+                for number, legs in hint.get("sequences", {}).items():
+                    if not order["broker_id"] or number == order["broker_id"]:
+                        key = order["symbol"], order["side"], number
+                        self.execution_sequences.setdefault(key, {}).update(legs)
+                org = order["broker_org"]
+                if not org:
+                    continue
+                if order["broker_id"]:
+                    self.unnumbered.pop(org, None)
+                elif order.get("id") and order.get("created_at") and order.get("status") != "rejected":
+                    self.unnumbered[org] = order
+                    if numbers := hint.get("numbers"):
+                        self.number_hints[org] = dict(numbers)
+            if new:
+                for pair, minimum in self.deal_identities.items():
+                    for ref in new.intersection(self._references(*pair)):
+                        self.local_deals[ref] = max(minimum, self.local_deals.get(ref, 0))
+
+    def execution_hints(self, orders):
+        """Snapshot only relevant live execution IDs and unpaired quantities, never ledger fills."""
+        with self.connection_lock:
+            if not self.number_hints and not self.execution_sequences:
+                return {}
+            saved = {}
+            linked = {org: number for number, org in self.number_links.items()}
+            for order in orders:
+                org, number = order["broker_org"], order["broker_id"]
+                numbers = {} if number else dict(self.number_hints.get(org, {}))
+                references = set(numbers)
+                if known := number or linked.get(org):
+                    references.add(known)
+                executions = {}
+                for bid in references:
+                    key = order["symbol"], order["side"], bid
+                    if legs := self.execution_sequences.get(key):
+                        executions[bid] = {seq: min(n, order["quantity"]) for seq, n in legs.items()}
+                if numbers or executions:
+                    saved[order["id"]] = {"order_id": order["id"], "numbers": numbers, "sequences": executions}
+            return saved
+
+    def deal_requirements(self, orders):
+        """Check observed minimums without treating notifications as ledger postings."""
+        with self.connection_lock:
+            if not orders or not (self.deal_identities or self.local_deals or self.number_hints):
+                return {}
+            self.watch_orders(orders)
+            pending = {}
+            for o in orders:
+                refs = self._references(o["broker_org"], o["broker_id"])
+                minimum = max((self.local_deals.get(ref, 0) for ref in refs), default=0)
+                minimum = max(minimum, self.number_hints.get(o["broker_org"], {}).get(o["broker_id"], 0))
+                # Filled refers to this order's full size. Only store a concrete
+                # integer in the ledger, including when the event had no quantity.
+                minimum = min(o["quantity"], minimum)
+                if minimum > o["filled"]:
+                    pending[o["id"]] = minimum
+            return pending
+
+    def reported_deals(self, orders):
+        return set(self.deal_requirements(orders))
+
+    def untracked_deal(self, symbol):
+        with self.connection_lock:
+            return "" in self.unidentified_deals or symbol in self.unidentified_deals
 
     def order_observation(self, symbol):
         with self.connection_lock:
@@ -171,10 +322,9 @@ class SuperPyBroker:
         ):
             return True
         with self.connection_lock:
-            return not self.deal_history_complete or any(
-                org == original or (broker_id and order_id == broker_id)
-                for org, order_id in self.deal_identities
-            )
+            return not self.deal_history_complete or bool(self.reported_deals([
+                {**order, "broker_id": broker_id}
+            ]))
 
     def awaiting_identity(self, client_ref):
         pending = self.submitted.get(client_ref)
@@ -193,33 +343,43 @@ class SuperPyBroker:
         finally:
             stream.finish()
 
-    def invoke(self, operation, fn, *args, recovery_fence=None, expires_at=None, time_guard=None, **kwargs):
+    def _require_dispatch(self, action, recovery_fence=None):
+        try:
+            self.require_selected()
+        except ValueError as exc:
+            if recovery_fence is not None:
+                raise RejectionDispatchChanged("委託遭拒後的券商會話已變更，請重新對帳") from exc
+            kind = "撤單" if action == "cancel" else "新單"
+            raise DispatchNotSent(f"交易會話未就緒或已斷線，{kind}未送出，請重新對帳") from exc
+
+    def invoke(self, operation, fn, *args, recovery_fence=None, expires_at=None, time_guard=None,
+               originals=(), **kwargs):
         self.sdk_operation(operation)
         try:
             with self.audit.call("SDK." + operation) if self.audit else nullcontext():
                 with self.capture():
-                    if operation == "SubOrder.create_order":
-                        if recovery_fence is None:
-                            self.authorize_dispatch("create")
-                            if time_guard is not None:
-                                time_guard()
-                        else:
-                            with self.connection_lock, self.dispatch_guard("create"):
-                                if (
-                                    recovery_fence.get("committed")
-                                    or self.disconnected.is_set()
-                                    or self.order_observation(kwargs["symbol"]) != recovery_fence["order_observation"]
-                                ):
-                                    raise RejectionDispatchChanged("委託遭拒後的回報或券商會話已變更，請重新對帳")
-                                if time_guard is not None:
-                                    time_guard()
-                                elif expires_at is None or market_now(self, utcnow()) > expires_at:
-                                    raise RejectionDispatchChanged("委託遭拒後的送單行情已過期，請重新對帳")
-                                # Commit local SDK admission in the same order as callbacks and shutdown.
-                                # Release the lock before the SDK, which may call back synchronously.
+                    if operation in {"SubOrder.create_order", "SubOrder.cancel_order"}:
+                        action = "create" if operation == "SubOrder.create_order" else "cancel"
+                        self.authorize_dispatch(action)
+                        if time_guard is not None:
+                            time_guard()
+                        elif recovery_fence is not None and (
+                            expires_at is None or market_now(self, utcnow()) > expires_at
+                        ):
+                            raise RejectionDispatchChanged("委託遭拒後的送單行情已過期，請重新對帳")
+                        # Serialize local admission with callbacks and shutdown. Never hold
+                        # these locks over the SDK call, which can call back synchronously.
+                        with self.connection_lock, self.dispatch_guard(action):
+                            self._require_dispatch(action, recovery_fence)
+                            if recovery_fence is not None and (
+                                recovery_fence.get("committed")
+                                or self.order_observation(kwargs["symbol"]) != recovery_fence["order_observation"]
+                            ):
+                                raise RejectionDispatchChanged("委託遭拒後的回報或券商會話已變更，請重新對帳")
+                            if originals and (self.reported_deals(originals) or self.untracked_deal(kwargs["symbol"])):
+                                raise ReleasedOrderDeal("收到先前委託的成交通知，新單未送出，請重新對帳")
+                            if recovery_fence is not None:
                                 recovery_fence["committed"] = True
-                    elif operation == "SubOrder.cancel_order":
-                        self.authorize_dispatch("cancel")
                     return fn(*args, **kwargs)
         finally:
             self.sdk_operation(None)
@@ -301,6 +461,76 @@ class SuperPyBroker:
             self.status(phase="login_failed", production=False, message="登入未完成，請查閱輸出")
             raise
 
+    def _link_number(self, org, number):
+        """Only transfer a floor when both identifiers occur together."""
+        if not org or not number or (0, org) not in self.local_references:
+            return 0
+        self.number_links[number] = org
+        return max(self.deal_identities.get(("", number), 0),
+                   self.number_hints.get(org, {}).get(number, 0),
+                   self.local_deals.get((1, number), 0))
+
+    def _remember_deal(self, identity, symbol, *, minimum=1, callback=False):
+        """Under connection_lock a weaker or repeated report cannot replace a stronger one."""
+        org, number = identity
+        if org and number:
+            minimum = max(minimum, self._link_number(org, number))
+        elif number:
+            org = self.number_links.get(number)
+        refs = self._references(org, number)
+        if refs:
+            # Keep each matching local key once, even if the other key or symbol is wrong.
+            matched = refs & self.local_references.keys()
+            changed = False
+            for ref in matched:
+                if minimum > self.local_deals.get(ref, 0):
+                    self.local_deals[ref] = minimum
+                    changed = True
+            if self.deal_identities.get(identity, 0) >= minimum:
+                return changed
+            if identity not in self.deal_identities and len(self.deal_identities) >= self.MAX_DEAL_IDENTITIES:
+                # A full historical poll must neither evict new callbacks nor keep
+                # waking the actor on the same unrelated rows.
+                if not callback or matched == refs:
+                    return changed
+                self.deal_identities.pop(next(iter(self.deal_identities)))
+            self.deal_identities[identity] = minimum
+            return True
+        self.deal_history_complete = False
+        if symbol in self.unidentified_deals or "" in self.unidentified_deals:
+            return False
+        self.unidentified_deals.add(symbol if len(self.unidentified_deals) < self.MAX_DEAL_IDENTITIES else "")
+        return True
+
+    def observe_execution(self, org, number, symbol, quantity, *, full=False, report_side=None):
+        """Cumulative report evidence survives a later read of a stale SDK cache."""
+        with self.connection_lock:
+            # A manual inventory check also reads unrelated external trades.
+            # Simply inspecting one must not invalidate its own preview.
+            minimum = inf if full else quantity
+            if report_side is not None:
+                refs = self._references(org or self.number_links.get(number), number)
+                known = refs & self.local_references.keys()
+                if not known and number and not org and minimum:
+                    self._remember_number_only(number, symbol, report_side, minimum)
+                if not known or any(self.local_references[r] not in {None, (symbol, report_side)} for r in known):
+                    return
+            if not minimum:
+                minimum = self._link_number(org, number)
+            if minimum and self._remember_deal((org, number), symbol, minimum=minimum):
+                self.order_updates[None] += 1
+                self.dirty.set()
+
+    def _remember_number_only(self, number, symbol, direction, minimum):
+        # A Deal or ExecReport can precede the order report. Scope a hint to existing
+        # unnumbered orders only. It has no effect until that exact pair appears.
+        today = utcnow().astimezone(ET).date()
+        for org, order in self.unnumbered.items():
+            if (order["symbol"] == symbol and order["side"] == direction
+                    and datetime.fromisoformat(order["created_at"]).astimezone(ET).date() == today):
+                numbers = self.number_hints.setdefault(org, {})
+                numbers[number] = max(numbers.get(number, 0), min(minimum, order["quantity"]))
+
     def on_event(self, event, generation):
         with self.connection_lock:
             if generation != (self.callback_generation, self.order_generation):
@@ -318,6 +548,7 @@ class SuperPyBroker:
                     "order_id",
                     "ts",
                     "seqno",
+                    "reportseq",
                     "msg",
                 )
             }
@@ -329,12 +560,30 @@ class SuperPyBroker:
             if safe["task"] == "Deal":
                 # A Deal can identify the original order even with inconsistent symbol metadata.
                 self.order_updates[None] += 1
-                identity = safe["org_seqnum"], safe["order_id"]
-                if identity not in self.deal_identities:
-                    if not any(identity) or len(self.deal_identities) >= self.MAX_DEAL_IDENTITIES:
-                        self.deal_history_complete = False
-                    else:
-                        self.deal_identities.add(identity)
+            if safe["task"] == "Deal" or safe["status"] in {"PartFilled", "PartFilled_Cancelled", "Filled"}:
+                # Only a Deal carries execution shares. On order callbacks the
+                # quantity is the original requested size, not the cumulative fill.
+                minimum = 1
+                if safe["status"] == "Filled":
+                    minimum = inf
+                elif safe["task"] == "Deal":
+                    try:
+                        minimum = max(1, shares(safe["quantity"]))
+                    except (ValueError, ArithmeticError, TypeError):
+                        pass  # There is still evidence of at least one share.
+                org, number = safe["org_seqnum"], safe["order_id"]
+                if (safe["task"] == "Deal" and number and safe["reportseq"]
+                        and (self.unnumbered or number in self.number_links
+                             or self.local_references.keys() & self._references(org, number))):
+                    # The SDK can call us before create_order returns its Trade.
+                    # Count each sequence once, but require a local reference before use.
+                    key = (safe["symbol"], side(safe["action"]), number)
+                    legs = self.execution_sequences.setdefault(key, {})
+                    legs.setdefault(safe["reportseq"], minimum)
+                    minimum = sum(legs.values())
+                if number and not org and number not in self.number_links:
+                    self._remember_number_only(number, safe["symbol"], side(safe["action"]), minimum)
+                self._remember_deal((org, number), safe["symbol"], minimum=minimum, callback=True)
             self.dirty.set()
         if self.audit:
             self.audit.emit(
@@ -356,6 +605,7 @@ class SuperPyBroker:
         self.status(phase="selecting_account", message="正在初始化複委託帳戶")
         self.reset_order_session()
         try:
+            self.watch_orders(self.account_orders(account, broker_id))
             self.invoke("set_SubAccount", self.api.set_SubAccount, account=account)
             generation = (self.callback_generation, self.order_generation)
             self.invoke(
@@ -410,10 +660,24 @@ class SuperPyBroker:
         if not self.api or not self.selected or self.disconnected.is_set():
             raise ValueError("交易會話未就緒或已斷線")
 
+    def lab_reader(self):
+        """Bind only the independent USData reader to the currently selected session."""
+        with self.connection_lock:
+            self.require_selected()
+            api, selected, generation = self.api, self.selected, self.callback_generation
+            get = api.USData.get
+
+        def current():
+            with self.connection_lock:
+                return (self.api is api and self.selected is selected
+                        and self.callback_generation == generation and not self.disconnected.is_set())
+
+        return get, current
+
     def snapshots(self, symbol):
         method = self.api.USData.get_snapshots
         if getattr(self.sdk, "__name__", None) == "kgisuperpy":
-            if version("kgisuperpy") != "2.1.2":
+            if version("kgisuperpy") != "2.1.5":
                 raise ValueError("目前 SDK 版本的行情快照傳輸尚未驗證")
             method = self.snapshot_transport.bind_sdk_method(method)
         return self.invoke("USData.get_snapshots", method, symbol)
@@ -460,13 +724,8 @@ class SuperPyBroker:
             source="SuperPy USData",
         )
 
-    def create(self, order, currency, *, recovery_fence=None, expires_at=None, time_guard=None):
-        try:
-            self.require_selected()
-        except ValueError as exc:
-            if recovery_fence is not None:
-                raise RejectionDispatchChanged("委託遭拒後的券商會話已變更，請重新對帳") from exc
-            raise
+    def create(self, order, currency, *, recovery_fence=None, expires_at=None, time_guard=None, originals=()):
+        self._require_dispatch("create", recovery_fence)
         if self.audit:
             self.audit.emit(
                 "order_request_parameters",
@@ -477,22 +736,39 @@ class SuperPyBroker:
                 price=str(order["price"]),
                 settlement_currency=currency,
             )
-        response = self.invoke(
-            "SubOrder.create_order",
-            self.api.SubOrder.create_order,
-            recovery_fence=recovery_fence,
-            expires_at=expires_at,
-            time_guard=time_guard,
-            action=self.sdk.Action.Buy if order["side"] == "buy" else self.sdk.Action.Sell,
-            symbol=order["symbol"],
-            qty=order["quantity"],
-            price=float(decimal(order["price"])),
-            currency=getattr(self.sdk.Currency, currency),
-            name=order["client_ref"],
-        )
-        obj = field(response, "order")
-        if response is None or obj is None:
-            raise ValueError("SDK 未返回 Trade；送單結果未明，請查完整委託報表，不重送")
+        # Only the service actor submits. Watch its order while the SDK supplies
+        # the original number. Callbacks must be able to run during invoke().
+        with self.connection_lock:
+            self.unnumbered[None] = order
+        org = bid = ""
+        try:
+            response = self.invoke(
+                "SubOrder.create_order",
+                self.api.SubOrder.create_order,
+                recovery_fence=recovery_fence,
+                originals=originals,
+                expires_at=expires_at,
+                time_guard=time_guard,
+                action=self.sdk.Action.Buy if order["side"] == "buy" else self.sdk.Action.Sell,
+                symbol=order["symbol"],
+                qty=order["quantity"],
+                price=float(decimal(order["price"])),
+                currency=getattr(self.sdk.Currency, currency),
+                name=order["client_ref"],
+            )
+            obj = field(response, "order")
+            if response is None or obj is None:
+                raise ValueError("SDK 未返回 Trade；送單結果未明，請查完整委託報表，不重送")
+            org = str(field(obj, "org_seqnum", "") or "")
+            bid = str(field(obj, "order_id", "") or "")
+        finally:
+            with self.connection_lock:
+                self.unnumbered.pop(None, None)
+                early = self.number_hints.pop(None, {})
+                if org or bid:
+                    self.watch_orders([{**order, "broker_org": org, "broker_id": bid}])
+                if org and not bid and early:
+                    self.number_hints[org] = early
         self.submitted[order["client_ref"]] = {"trade": response, "sent_at": time.monotonic()}
         if self.audit:
             self.audit.emit(
@@ -501,16 +777,18 @@ class SuperPyBroker:
                 client_ref=order["client_ref"],
                 request_ids=[enum_name(field(op, "nid")) for op in field(response, "operations", [])],
             )
-        return str(field(obj, "org_seqnum", "") or ""), str(field(obj, "order_id", "") or "")
+        return org, bid
 
     def cancel(self, org):
-        self.require_selected()
+        self._require_dispatch("cancel")
         if not org:
             raise ValueError("缺少原單號，先對帳，不重送")
         return self.invoke("SubOrder.cancel_order", self.api.SubOrder.cancel_order, org)
 
     def reports(self):
         self.require_selected()
+        with self.connection_lock:
+            generation = self.order_generation
         trades = self.invoke("SubOrder.get_trades", self.api.SubOrder.get_trades, full=True)
         if not isinstance(trades, dict):
             raise ValueError("委託查詢結構不符；不當成空清單")
@@ -540,6 +818,7 @@ class SuperPyBroker:
             "處理失敗": "rejected",
             "預約單": "working",
         }
+        executions = None
         for org, trade in trades.items():
             order, state = field(trade, "order"), field(trade, "order_status")
             raw = enum_name(field(state, "status"))
@@ -555,17 +834,48 @@ class SuperPyBroker:
                     and actual_org == str(field(field(t["trade"], "order"), "org_seqnum", "") or "")
                 )
             ]
-            deals = field(state, "deals", []) or []
-            qty = sum(shares(field(d, "quantity", 0)) for d in deals)
-            operations = field(trade, "operations", []) or []
+            broker_id = str(field(order, "order_id", "") or "")
+            symbol = str(field(order, "symbol", "") or "")
+            operations = list(field(trade, "operations", []) or [])
+            # 2.1.5 restores the cancel first (remaining = 0) and then replays
+            # executions. The resulting Filled can refer to just the traded part.
+            canceled = any(enum_name(field(op, "task")) == "CancelOrder"
+                           and enum_name(field(op, "status")) == "委託成功" for op in operations)
+            quantity = shares(field(order, "quantity", 0))
+            deals = execution_details(field(state, "deals", []) or [])
+            fill_error = ""
+            try:
+                qty = sum(shares(field(d, "quantity", 0)) for d in deals)
+            except (ValueError, ArithmeticError, TypeError):
+                qty, fill_error = 0, "成交股數必須為整數，請重新查核"
+            if raw == "Filled" and canceled and qty < quantity:
+                raw = "PartFilled_Cancelled"
+            fill_pending = (bool(fill_error)
+                            or (not qty and raw in {"PartFilled", "PartFilled_Cancelled", "Filled"})
+                            or (raw == "Filled" and qty != quantity))
+            if fill_pending or qty or (actual_org and broker_id):
+                # Inventory checks and other readers can see this before the actor polls.
+                with self.connection_lock:
+                    if generation != self.order_generation:
+                        raise ValueError("查詢期間帳戶連線已更新，請重新查核委託")
+                    self.observe_execution(actual_org, broker_id, symbol, max(int(fill_pending), qty),
+                                           full=raw == "Filled")
             new_ops = [op for op in operations if enum_name(field(op, "task")) == "NewOrder"]
             latest_op = new_ops[-1] if new_ops else None
             rejection = enum_name(field(latest_op, "status"))
-            if not qty and rejection in {"Failed", "委託失敗", "無效單", "處理失敗"}:
+            if not qty and not fill_pending and rejection in {"Failed", "委託失敗", "無效單", "處理失敗"}:
                 raw = rejection
-            value = sum(
-                (decimal(field(d, "price")) * shares(field(d, "quantity")) for d in deals), decimal(0)
-            )
+            direction = {"Buy": "buy", "Sell": "sell"}.get(enum_name(field(order, "action")), "unknown")
+            limit = str(field(order, "price", 0))
+            try:
+                # A zero-share status placeholder has no execution price to post.
+                value = execution_value(direction, limit, (
+                    (field(d, "quantity"), field(d, "price")) for d in deals
+                )) if qty else decimal(0)
+            except ValueError as exc:
+                # Keep the identity and quantity visible for this order. A bad
+                # row cannot be posted or turn an unrelated symbol into an outage.
+                fill_error, fill_pending, value = str(exc), True, None
             stamp = None
             time_error = False
             if qty:
@@ -578,17 +888,19 @@ class SuperPyBroker:
                     time_error = True
                     if self.report_timezone:
                         try:
-                            frame = self.invoke("SubAccount.ExecReport", self.api.SubAccount.ExecReport)
-                            records = frame.to_dict("records")
-                            rows = [
-                                r
-                                for r in records
-                                if str(r.get("orderno")) == str(field(order, "order_id"))
-                                and str(r.get("symbol")) == str(field(order, "symbol"))
-                            ]
+                            if executions is None:
+                                frame = self.invoke("SubAccount.ExecReport", self.api.SubAccount.ExecReport)
+                                executions = self.observe_execution_rows(frame.to_dict("records"))
+                            rows = executions.get(broker_id, [])
+                            if any(text(r.get("symbol")) != symbol
+                                   or (text(r.get("trade_type")) and side(r["trade_type"]) != direction)
+                                   for r in rows):
+                                fill_pending = True
+                                fill_error = "同一委託號碼有不同商品或方向的成交，請查單"
+                                rows = []
                             reported_qty = sum(shares(r["exe_qty"]) for r in rows)
-                            reported_value = sum(
-                                (decimal(r["exe_qty"]) * decimal(r["exe_price"]) for r in rows), decimal(0)
+                            reported_value = execution_value(
+                                direction, limit, ((r["exe_qty"], r["exe_price"]) for r in rows)
                             )
                             dates = [source_time(r["trade_date"], self.report_timezone) for r in rows]
                             if (
@@ -605,28 +917,74 @@ class SuperPyBroker:
             result.append(
                 {
                     "broker_org": actual_org,
-                    "broker_id": str(field(order, "order_id", "") or ""),
+                    "broker_id": broker_id,
                     "client_ref": str(field(order, "name", "") or ""),
                     "tracked_ref": refs[0] if len(refs) == 1 else None,
                     "tracking_conflict": len(refs) > 1,
                     "message": self.audit.redactor.text(enum_name(field(latest_op, "msg")))
                     if self.audit
                     else enum_name(field(latest_op, "msg")),
-                    "symbol": str(field(order, "symbol", "") or ""),
-                    "side": {"Buy": "buy", "Sell": "sell"}.get(enum_name(field(order, "action")), "unknown"),
-                    "quantity": shares(field(order, "quantity", 0)),
-                    "price": str(field(order, "price", 0)),
+                    "symbol": symbol,
+                    "side": direction,
+                    "quantity": quantity,
+                    "price": limit,
                     "status": status_map.get(raw, "unknown"),
                     "polled_status": polled_status,
                     "raw_status": raw,
+                    "fill_pending": fill_pending,
+                    "fill_error": fill_error,
                     "filled": qty,
-                    "filled_value": str(value),
+                    "filled_value": str(value) if value is not None else None,
                     "time": stamp,
                     "time_error": time_error,
                     "source_time": " / ".join(str(field(d, "ts", "")) for d in deals),
                 }
             )
+        orgs, numbers = duplicate_references(result, "broker_org", "broker_id")
+        if orgs or numbers:
+            for row in result:
+                if row["broker_org"] in orgs or row["broker_id"] in numbers:
+                    row["tracking_conflict"] = True
         return result
+
+    def observe_order_rows(self, records):
+        """Share live OrderReport evidence before display limits or recovery filters."""
+        duplicates = duplicate_references(records, "orig_seqnum", "orderno")
+        for row in records:
+            org, number = text(row.get("orig_seqnum")), text(row.get("orderno"))
+            if org in duplicates[0] or number in duplicates[1]:
+                continue
+            code = text(row.get("exe_status_code"))
+            try:
+                quantity = shares(text(row.get("exe_qty")) or 0)
+            except (ValueError, ArithmeticError, TypeError):
+                quantity = 0  # Parsing and posting still require a valid integer.
+            # A successful cancellation may report code 2 for the executed part.
+            full = code == "2" and not (quantity and canceled_remainder(row))
+            if code == "1":
+                quantity = max(1, quantity)
+            self.observe_execution(org, number, text(row.get("symbol")), quantity, full=full,
+                                   report_side=side(row.get("BuySell")))
+        return duplicates
+
+    def observe_execution_rows(self, records):
+        """Read each execution snapshot once. Never add quantities across queries."""
+        grouped = {}
+        for row in records:
+            number = text(row.get("orderno"))
+            if number:
+                grouped.setdefault(number, []).append(row)
+        for number, rows in grouped.items():
+            symbols = {text(r.get("symbol")) for r in rows}
+            sides = {side(r.get("trade_type")) for r in rows}
+            if len(symbols) != 1 or len(sides) != 1:
+                continue
+            try:
+                quantity = sum(shares(r.get("exe_qty")) for r in rows)
+            except (ValueError, ArithmeticError, TypeError):
+                continue
+            self.observe_execution("", number, rows[0].get("symbol"), quantity, report_side=next(iter(sides)))
+        return grouped
 
     def order_diagnostics(self, symbol):
         self.require_selected()
@@ -644,7 +1002,11 @@ class SuperPyBroker:
             records = frame.to_dict("records")
             if not isinstance(records, list):
                 raise ValueError("券商委託報表結構不符")
+            orgs, numbers = self.observe_order_rows(records)
             rows = normalize_rows(records, symbol, catalog, self.audit.redactor if self.audit else None)
+            for row in rows:
+                if row["orig_seqnum"] in orgs or row["orderno"] in numbers:
+                    row["identity_conflict"] = True
             result.update(
                 available=True, rows=rows[:200], total_rows=len(rows), omitted=max(0, len(rows) - 200)
             )
@@ -661,6 +1023,10 @@ class SuperPyBroker:
             raise ValueError("庫存回報結構不符")
         records = frame.to_dict("records")
         # Kept as evidence; Qty is NOT silently treated as sellable inventory.
+        if not isinstance(records, list) or any(not isinstance(r, dict) for r in records):
+            raise ValueError("庫存回報格式不完整，請重新查詢")
+        if not records and hasattr(frame, "columns") and len(frame.columns) and not {"symbol", "Qty"}.issubset(frame.columns):
+            raise ValueError("庫存空表缺少商品或股數欄位，不能確認清倉")
         allowed = (
             "symbol",
             "symbol_name",

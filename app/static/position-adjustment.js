@@ -20,7 +20,9 @@ const positionAdjustmentUI=(()=>{
   const stale=!sameSession(),locked=busy||!!pending||applied;
   const current=state?.strategies.find(s=>s.id===target.id);
   const paused=current?.status==="paused";
-  const ready=!!plan?.can_apply&&!locked&&!stale&&paused&&state?.broker_connected;
+  const flat=quick&&!!plan?.flat_review;
+  const available=!!plan?.can_apply||flat;
+  const ready=available&&!locked&&!stale&&paused&&state?.broker_connected;
   const finished=applied||!!pending;
   dialog.classList.toggle("quantity-only",quick);
   form.hidden=quick||!!plan||finished;
@@ -36,12 +38,12 @@ const positionAdjustmentUI=(()=>{
   get("add").disabled=locked||entries.childElementCount>=50;
   get("preview").disabled=locked||stale||!paused||!state.broker_connected||target.owner!=="live:"+state.owner;
   get("refresh").disabled=get("preview").disabled;
-  get("confirm").hidden=!plan?.can_apply||finished;
-  get("confirm").textContent=quick?"確認減少 "+(plan?.reduction??0)+" 股":"確認補登，保持暫停";
+  get("confirm").hidden=!available||finished;
+  get("confirm").textContent=flat?"重新核對並歸零":quick?"確認減少 "+(plan?.reduction??0)+" 股":"確認補登，保持暫停";
   get("back").textContent=quick?(applied?"完成":"關閉"):"回工作台";
   get("ack-label").hidden=quick||get("confirm").hidden;
-  const needExtra=!quick&&!!plan&&(plan.unallocated>0||!plan.position_listed);
-  get("extra-label").hidden=get("ack-label").hidden||!needExtra;
+  const needExtra=flat||(!quick&&!!plan&&(plan.unallocated>0||!plan.position_listed));
+  get("extra-label").hidden=get("confirm").hidden||!needExtra;
   get("ack").disabled=get("extra").disabled=!ready;
   get("confirm").disabled=!ready||(!quick&&!get("ack").checked)||needExtra&&!get("extra").checked;
   get("status").hidden=!pending;
@@ -116,12 +118,22 @@ const positionAdjustmentUI=(()=>{
   if(view.applied){
    summary.replaceChildren(el("p","已調整為 "+view.after.quantity+" 股","adjustment-good"),
     el("p","策略保持暫停，未送單。要繼續監控，請先按「只對帳」。"));
+   if(view.owner_confirmed_flat)summary.append(el("p","庫存報表未列此商品，已依你的清倉確認調整。未新增成交或賣出損益。","help"));
    return;
   }
   const other=view.allocated_before-view.before.quantity;
   const balance=view.position_listed?"券商持股 "+view.broker_quantity+" 股":"券商未列出持股";
   summary.replaceChildren(el("div",balance+(other?"，其他策略已分配 "+other+" 股":"")));
-  if(!view.can_apply){
+  if(view.flat_review){
+   const f=view.flat_review;
+   const trades=f.sales?("可核對的外部賣單 "+f.sales+" 筆，已成交 "+f.sold+" 股"+(f.all_filled?"（均全成）":"（含部分成交）")):"本次查無可比對的外部賣出成交";
+   summary.append(el("p",trades+(f.bought?"，另有外部買進 "+f.bought+" 股":"")+"。","adjustment-evidence"),
+    el("p","報表未列不代表已確認為零。請先到券商核對同帳戶的 "+view.symbol+" 持股與成交。","notice"));
+   if(f.sales&&(f.sold!==view.before.quantity||f.bought||!f.all_filled)){
+    summary.append(el("p","這批成交無法單獨對應本策略的全部股數。請逐筆核對，有疑問時先不要歸零。","notice"));
+   }
+   get("extra-label").querySelector("span").textContent="我已向券商確認 "+view.symbol+" 全數賣出且持股為 0 股，同意將這組網格的 "+view.before.quantity+" 股歸零。";
+  }else if(!view.can_apply){
    summary.append(el("p","本策略目前 "+view.before.quantity+" 股。"+view.blocker));
    return;
   }
@@ -133,6 +145,7 @@ const positionAdjustmentUI=(()=>{
   amounts.append(amount("目前股數",view.before.quantity),el("b","→"),amount("調整後",view.after.quantity));
   summary.append(amounts,el("div","只調整這組網格的股數，不會下單或新增成交。"),
    el("div",view.after.quantity?"保留每股成本、已實現損益和網格基準價。":"部位歸零，保留已實現損益和網格基準價。","help"));
+  if(view.flat_review)summary.append(el("div","要計入這次賣出的損益，請先改用「補登買賣明細」。","help"));
  }
 
  function candidates(view){
@@ -229,11 +242,12 @@ const positionAdjustmentUI=(()=>{
  }
 
  async function confirm(){
-  if(!plan?.can_apply||!sameSession())return;
+  const flat=quick&&!!plan?.flat_review;
+  if((!plan?.can_apply&&!flat)||!sameSession()||(flat&&!get("extra").checked))return;
   if(!quick&&(!get("ack").checked||(plan.unallocated||!plan.position_listed)&&!get("extra").checked))return;
   pending=plan.operation_id;sync();
   const payload={strategy_id:target.id,operation_id:pending,version:plan.version,confirm:true};
-  if(quick)payload.align=true;
+  if(quick){payload.align=true;if(flat)payload.acknowledge_flat=true;}
   else Object.assign(payload,{trades:plan.trades,acknowledge_unallocated:get("extra").checked});
   let receipt;
   try{receipt=await command("position_adjustment",payload);}
@@ -241,7 +255,7 @@ const positionAdjustmentUI=(()=>{
    if(!quick)throw e;
    // Resolve a lost response by reading the result, never by replaying the change.
    const response=await command("position_adjustment_status",{operation_id:pending});
-   if(!response.found){pending=null;get("summary").replaceChildren();throw e;}
+    if(!response.found){pending=null;invalidate();get("summary").replaceChildren();throw e;}
    receipt=response.receipt;
   }
   await complete(receipt);

@@ -13,10 +13,11 @@ import time
 import uuid
 
 from .brokers.paper import PaperBroker
-from .brokers.superpy import RejectionDispatchChanged, SuperPyBroker
+from .brokers.superpy import DispatchNotSent, RejectionDispatchChanged, ReleasedOrderDeal, SuperPyBroker
 from .brokers.snapshot_transport import SnapshotInterrupted
 from .brokers.order_diagnostics import report_matches
 from .calendar import MarketCalendar
+from .lab_data import DailyFeed
 from .editor_library import EditorLibrary, reusable_params
 from .strategy_transfer import export_parameters, import_parameters
 from .inventory_handoff import InventoryHandoff
@@ -36,6 +37,7 @@ from .models import (
     utcnow,
 )
 from .market import MarketWatch
+from .startup_guard import StartupGuard
 from .market_clock import market_sample, market_tick
 from .storage import Store, encode
 from .recovery import Recovery, compatible
@@ -80,6 +82,10 @@ class Core:
         self.broker.audit = self.audit
         self.store.receipt_clock = partial(market_sample, self.broker)
         self.market = MarketWatch(self.broker)
+        self.startup = StartupGuard(self)
+        if isinstance(self.broker, SuperPyBroker):
+            self.broker.before_order_reset = self.startup.checkpoint_deals
+            self.broker.account_orders = self.startup.watch_account
         self.market_consumers = {}
         self.live_armed = False
         self.reconnect_enabled = False
@@ -105,6 +111,7 @@ class Core:
         self.shutdown_requested = threading.Event()
         self.shutdown_phase = lambda phase: None
         self.authorize_dispatch = lambda action: None
+        self.before_agent_commit = lambda: None
         self.match_observations = {}
         self.recovery = Recovery(self)
         self.inventory_handoff = InventoryHandoff(self)
@@ -130,6 +137,7 @@ class Core:
 
     def fail(self, sid, reason):
         self.quote_warnings.pop(sid, None)
+        self.reconciliation.pop(sid, None)
         current = self.store.strategy(sid)
         if (
             current
@@ -191,6 +199,7 @@ class Core:
 
     def cmd_preview(self, params, strategy_id=None, revision=None, reset_anchor=False):
         p = StrategyInput.model_validate(params)
+        row = None
         anchor, inventory = p.start_price, p.initial_inventory
         if type(reset_anchor) is not bool:
             raise ValueError("重設網格基準必須明確選擇")
@@ -209,7 +218,14 @@ class Core:
             "price_gap": str(p.price_gap),
             "anchor": str(anchor),
             "inventory": inventory,
+            "startup": self.startup.comparison(p, row, inventory, reset_anchor),
         }
+
+    def cmd_start_preview(self, strategy_id, revision):
+        row, _ = self.params(strategy_id)
+        if row["revision"] != revision or row["status"] != "paused":
+            raise ValueError("策略版本或狀態已變更，請重新選取")
+        return self.startup.estimate(strategy_id, issue=True)
 
     def cmd_grid_layout(self, draft=False, **values):
         return GridLayout.model_validate(values).calculate(draft=draft)
@@ -240,17 +256,19 @@ class Core:
     def cmd_strategy_export(self, selections):
         return export_parameters(self, selections)
 
-    def cmd_inventory_handoff(self, source_id, target_id, replace_duplicate=False, confirm=False, version=None, operation_id=None):
-        return self.inventory_handoff.command(source_id, target_id, replace_duplicate, confirm, version, operation_id)
+    def cmd_inventory_handoff(self, source_id, target_id, replace_duplicate=False, confirm=False, version=None,
+                              operation_id=None, combine_positions=False):
+        return self.inventory_handoff.command(source_id, target_id, replace_duplicate, confirm, version, operation_id,
+                                              combine_positions)
 
     def cmd_inventory_handoff_status(self, operation_id):
         receipt = self.inventory_handoff.completed(operation_id)
         return {"found": receipt is not None, "receipt": receipt}
 
     def cmd_position_adjustment(self, strategy_id, trades=None, confirm=False, operation_id=None, version=None,
-                                acknowledge_unallocated=False, align=False):
+                                acknowledge_unallocated=False, align=False, acknowledge_flat=False):
         return self.position_adjustment.command(strategy_id, trades, confirm, operation_id, version,
-                                                acknowledge_unallocated, align=align)
+                                                acknowledge_unallocated, align=align, acknowledge_flat=acknowledge_flat)
 
     def cmd_position_adjustment_status(self, operation_id):
         receipt = self.position_adjustment.completed(operation_id)
@@ -284,6 +302,7 @@ class Core:
             raise ValueError("請先登入並選擇帳戶")
         if p.mode != "demo":
             self.broker.contract(p.symbol)
+        self.before_agent_commit()
         owner = "demo" if p.mode == "demo" else f"{p.mode}:{self.owner}"
         with self.store.transaction():
             self.store.db.execute("INSERT OR IGNORE INTO accounts VALUES(?,?,?)", (owner, p.mode, owner))
@@ -312,7 +331,17 @@ class Core:
         anchor = str(p.start_price) if reset_anchor else row["anchor"]
         if not p.lower_price <= decimal(anchor) <= p.upper_price:
             raise ValueError("新價格界線不涵蓋目前網格基準；請調整界線或明確重設基準")
-        with self.store.transaction():
+        with self.startup.settlement(row["owner"], p.symbol):
+            if p.startup_policy != "continue" or p.startup_max_levels != 1:
+                self.store.require_schema(8)
+            if reset_anchor or previous.startup_policy != p.startup_policy:
+                self.startup.require_settled(row)
+                self.store.save_guard(strategy_id, {})
+            elif p.startup_policy == "limit" and previous.startup_max_levels != p.startup_max_levels:
+                gate = self.store.startup_guard(strategy_id)
+                if gate.get("used", 0) >= p.startup_max_levels:
+                    gate["wait"] = gate["side"]
+                    self.store.save_guard(strategy_id, gate)
             self.store.db.execute(
                 "UPDATE strategies SET params=?,revision=revision+1,anchor=?,reason='',reconciled=0 WHERE id=?",
                 (p.model_dump_json(), anchor, strategy_id),
@@ -351,7 +380,7 @@ class Core:
             or self.store.position(strategy_id)["quantity"]
         ):
             raise ValueError("有部位、在途单或仍啟動的策略不可封存")
-        with self.store.transaction():
+        with self.startup.settlement(row["owner"], row["params"]["symbol"]):
             self.store.db.execute("UPDATE strategies SET status='archived' WHERE id=?", (strategy_id,))
             self.store.event("archive", "已封存，歷史仍保留", strategy_id)
         return {"archived": True}
@@ -367,16 +396,17 @@ class Core:
             self.store.event("unarchive", "已還原為暫停；未啟動策略或變更實單授權", strategy_id)
         return {"restored": True}
 
-    def cmd_start(self, strategy_id, revision, confirm_live=False):
+    def cmd_start(self, strategy_id, revision, confirm_live=False, startup_id=None):
         self.recovery.take_over([strategy_id], "start")
-        result = self.start_strategy(strategy_id, revision, confirm_live)
+        result = self.start_strategy(strategy_id, revision, confirm_live,
+                                     startup=self.startup.consume(strategy_id, startup_id))
         if not result.get("already_active"):
             self.recovery.complete(strategy_id, restored_by="manual")
         return result
 
     def start_strategy(
         self, strategy_id, revision, confirm_live=False, automatic=False, expected_generation=None,
-        expected_order_observation=None,
+        expected_order_observation=None, startup=None,
     ):
         if self.fault:
             raise ValueError(self.fault)
@@ -426,19 +456,28 @@ class Core:
                     or not self.calendar.is_open(self.market_reading()[0])
                 ):
                     raise ValueError("查核期間的委託回報或交易時段已變更，請重新對帳")
+            self.before_agent_commit()
             started_at = utcnow().isoformat()
-            with self.store.transaction():
-                self.store.db.execute(
-                    "INSERT INTO strategy_runs VALUES(?,?,?,?,NULL,NULL)",
-                    (rid, strategy_id, revision, started_at),
-                )
-                self.store.db.execute(
-                    "UPDATE strategies SET status='active',run_id=?,reason='' WHERE id=?", (rid, strategy_id)
-                )
-                self.store.event("start", "策略已啟動；等待新行情", strategy_id)
+            with self.startup.settlement(row["owner"], p.symbol):
+                self.record_start(strategy_id, revision, rid, started_at, startup)
+        self.clear_start_quotes(strategy_id)
+        return {"run_id": rid}
+
+    def record_start(self, strategy_id, revision, rid, started_at, startup=None):
+        """The caller owns the transaction and all authority checks. No broker calls here."""
+        self.startup.arm(strategy_id, startup)
+        self.store.db.execute(
+            "INSERT INTO strategy_runs VALUES(?,?,?,?,NULL,NULL)",
+            (rid, strategy_id, revision, started_at),
+        )
+        self.store.db.execute(
+            "UPDATE strategies SET status='active',run_id=?,reason='' WHERE id=?", (rid, strategy_id)
+        )
+        self.store.event("start", "策略已啟動；等待新行情", strategy_id)
+
+    def clear_start_quotes(self, strategy_id):
         self.quotes.pop(strategy_id, None)
         self.quote_warnings.pop(strategy_id, None)
-        return {"run_id": rid}
 
     def cmd_stop(self, strategy_id, cancel):
         if not isinstance(cancel, bool):
@@ -448,6 +487,7 @@ class Core:
             raise ValueError("策略已封存，請先還原為暫停後再管理")
         if cancel and p.mode == "live" and row["owner"] != f"live:{self.owner}":
             raise ValueError("不可透過其他帳戶撤單；請登入原委託帳戶")
+        self.before_agent_commit()
         self.recovery.take_over([strategy_id], "stop")
         self.quote_warnings.pop(strategy_id, None)
         with self.store.transaction():
@@ -469,6 +509,7 @@ class Core:
                 self.authorize_dispatch("cancel")
             self.sync_reports(row["owner"], p.mode)
             for order in self.store.pending(strategy_id):
+                self.before_agent_commit()
                 if p.mode == "live" and not order["broker_org"]:
                     message = "缺少原始委託序號，未送出撤單；請至券商查核"
                     outcomes.append({"order": order["id"], "result": message})
@@ -495,16 +536,25 @@ class Core:
                         self.audit.emit("effect_dispatch", kind="cancel", order_id=order["id"], intent_id=cid)
                         self.audit.require_writable()
                         self.authorize_dispatch("cancel")
+                    try:
+                        self.before_agent_commit()
+                    except ValueError as exc:
+                        # The intent exists, but the broker has not seen a cancel.
+                        raise ShutdownBeforeDispatch(str(exc)) from exc
+                    if p.mode == "live":
                         self.broker.cancel(order["broker_org"])
                         self.audit.emit("effect_returned", kind="cancel", order_id=order["id"], intent_id=cid)
                     else:
                         self.paper(row["owner"]).cancel(order["broker_org"])
                         self.save_book(row["owner"])
                     outcomes.append({"order": order["id"], "result": "已要求撤單；以回報為準"})
-                except ShutdownBeforeDispatch as exc:
+                except (ShutdownBeforeDispatch, DispatchNotSent) as exc:
                     self.store.not_sent(cid)
                     self.audit.emit("cancel_not_dispatched", order_id=order["id"], reason=str(exc))
                     outcomes.append({"order": order["id"], "result": str(exc)})
+                    if isinstance(exc, DispatchNotSent):
+                        self.fail(strategy_id, str(exc))
+                        return {"orders": outcomes, "position_preserved": True}
                     break
                 except Exception as exc:
                     with self.store.transaction():
@@ -551,6 +601,28 @@ class Core:
             return
         self._evaluate_grid_level(row, p, quote, fill_limit)
 
+    def _check_original_orders(self, row, originals):
+        """Use the latest polled report for both the old fills and sell reservations."""
+        reports = self.sync_reports(row["owner"], "live")
+        symbol = row["params"]["symbol"]
+        self.startup.hold_deals(self.startup.symbol_orders(row["owner"], symbol, terminal=True))
+        sid = row["id"]
+        if self.store.strategy(sid)["status"] != "active":
+            return None
+        if self.startup.unsettled(row["owner"], symbol):
+            self.fail(sid, "同商品的原委託成交回報尚未確認，請稍後重新對帳")
+            return None
+        if self.broker.untracked_deal(originals[0]["symbol"]):
+            self.fail(sid, "成交通知缺少可核對的委託識別，請重新連線並對帳")
+            return None
+        # Conflicting identifiers can prevent a positive report from matching.
+        # Never interpret that as confirmation that the old order is still empty.
+        if any((r["filled"] > o["filled"] or r.get("fill_pending")) and self.startup.same_reference(o, r)
+               for o in originals for r in reports):
+            self.fail(sid, "原委託成交回報無法唯一核對，請先查單並重新對帳")
+            return None
+        return reports
+
     def _evaluate_grid_level(self, row, p, quote, fill_limit):
         sid = row["id"]
         if self.fault or row["status"] != "active" or not row["reconciled"] or self.store.pending(sid):
@@ -570,7 +642,6 @@ class Core:
                 sid, "行情低於買價下界；不新增買單，保持監控，回到範圍後自動恢復；已送委託不會自動撤銷"
             )
             return
-        self.quote_warning(sid)
         if p.mode != "demo":
             if row["owner"] != f"{p.mode}:{self.owner}":
                 self.fail(sid, "會話身分或連線已失效")
@@ -586,6 +657,16 @@ class Core:
             return
         pos = self.store.position(sid)
         action = grid_action(p, decimal(row["anchor"]), pos["quantity"], quote.price)
+        gate = self.store.startup_guard(sid) if p.mode == "live" else {}
+        originals = self.startup.original_orders(row, gate) if p.mode == "live" else ()
+        ending = gate.get("released") and (not action or action[0] != gate.get("side"))
+        if originals and (ending or self.broker.reported_deals(originals)):
+            # Check before allow() can clear the segment on a genuine reversal.
+            if self._check_original_orders(row, originals) is None:
+                return
+        if not self.startup.allow(row, p, pos["quantity"], quote, action):
+            return
+        self.quote_warning(sid)
         if not action:
             return
         side, price = action
@@ -593,13 +674,6 @@ class Core:
             self.fail(sid, "觸價金額超過單筆上限")
             return
         today = now.astimezone(ET).date().isoformat()
-        report = self.store.report(today)
-        spent = sum(
-            (decimal(r["limit_buy_value"]) for r in report["rows"] if r["strategy_id"] == sid), decimal(0)
-        )
-        if side == "buy" and p.daily_buy_limit is not None and spent + price * p.quantity > p.daily_buy_limit:
-            self.fail(sid, "超過策略每日買入上限")
-            return
         broker_held, sell_reserved = None, None
         account_spent, reserved = None, None
         if p.mode == "live":
@@ -609,7 +683,12 @@ class Core:
                 self.fail(sid, "已達本次會話實單筆數上限")
                 return
             held = self.broker.holdings(p.symbol) if side == "sell" else None
-            reports = self.broker.reports() if side == "sell" or recovery_fence else ()
+            if originals:
+                reports = self._check_original_orders(row, originals)
+                if reports is None:
+                    return
+            else:
+                reports = self.broker.reports() if side == "sell" or recovery_fence else ()
             if recovery_fence:
                 original = next((o for o in self.store.orders(sid) if o["id"] == recovery_fence["order_id"]), None)
                 if (
@@ -628,6 +707,14 @@ class Core:
                     self.fail(sid, "券商持股扣除未結賣單後不足；不把持股視為已確認可賣量")
                     return
                 broker_held, sell_reserved = held, reserved
+        report = self.store.report(today)
+        spent = sum(
+            (decimal(r["limit_buy_value"]) for r in report["rows"] if r["strategy_id"] == sid), decimal(0)
+        )
+        if side == "buy" and p.daily_buy_limit is not None and spent + price * p.quantity > p.daily_buy_limit:
+            self.fail(sid, "超過策略每日買入上限")
+            return
+        if p.mode == "live":
             account_spent = sum(
                 (decimal(r["limit_buy_value"]) for r in report["rows"] if r["owner"] == row["owner"]),
                 decimal(0),
@@ -751,6 +838,7 @@ class Core:
                 self.authorize_dispatch("create")
                 org, bid = self.broker.create(
                     order, order["settlement_currency"], recovery_fence=recovery_fence, expires_at=expires_at,
+                    **({"originals": originals} if originals else {}),
                     **({"time_guard": time_guard} if check_time else {}),
                 )
             else:
@@ -772,7 +860,7 @@ class Core:
                 self.save_book(row["owner"])
             if not self.shutdown_requested.is_set():
                 self.sync_reports(row["owner"], p.mode, paper_pending_only=p.mode != "live")
-        except (ShutdownBeforeDispatch, RejectionDispatchChanged, MarketTimeChanged) as exc:
+        except (ShutdownBeforeDispatch, DispatchNotSent, RejectionDispatchChanged, MarketTimeChanged) as exc:
             if p.mode == "live":
                 self.session_order_count -= 1
             if isinstance(exc, MarketTimeChanged):
@@ -782,7 +870,12 @@ class Core:
                 self.store.not_sent(order["id"])
             if isinstance(exc, RejectionDispatchChanged):
                 self.recovery.pause_after_rejection(sid, str(exc))
+            elif isinstance(exc, DispatchNotSent):
+                self.fail(sid, str(exc))
             self.audit.emit("effect_not_dispatched", order_id=order["id"], reason=str(exc))
+            if isinstance(exc, ReleasedOrderDeal):
+                self.startup.hold_deals(originals)
+                self.sync_reports(row["owner"], "live")
         except MemoryError as exc:
             self.recovery.system_error(row, exc, "order_result")
         except Exception:
@@ -792,16 +885,80 @@ class Core:
             if recovery_fence and recovery_fence.get("committed") and state.get("next_quote") is recovery_fence:
                 state.pop("next_quote")
 
-    def sync_reports(self, owner, mode, *, paper_pending_only=False):
-        reports = self.broker.reports() if mode == "live" else self.paper(owner).reports()
+    def sync_paused_rejections(self):
+        """A report can stop a resumed strategy before its first fresh quote."""
+        for sid, state in self.recovery.states.items():
+            fence = state.get("next_quote")
+            if not fence or fence.get("committed"):
+                continue
+            row = self.store.strategy(sid)
+            if row and row["status"] == "paused" and row["owner"] == f"live:{self.owner}":
+                self.recovery.pause_after_rejection(sid, row["reason"] or "原委託已變更，請重新對帳")
+
+    def bind_live_identity(self, order_id, org, broker_id):
+        self.store.bind_identity(order_id, org, broker_id)
+        self.broker.watch_orders([{"broker_org": org, "broker_id": broker_id}])
+
+    def apply_live_report(self, oid, report, raw_status=None):
+        """Bind and post together, checking the new identity and latest evidence before either write."""
+        with self.broker.connection_lock:
+            order = self.store.rows("SELECT * FROM orders WHERE id=?", (oid,))[0]
+            org = report["broker_org"] or order["broker_org"]
+            number = report["broker_id"] or order["broker_id"]
+            candidate = {**order, "broker_org": org, "broker_id": number}
+            minimum = self.broker.deal_requirements([candidate]).get(oid, 0)
+            if report["filled"] < max(minimum, self.store.required_fill(order)):
+                if minimum > report["filled"]:
+                    # A notice can precede the first link between order number and
+                    # sequence. Keep its floor on the original even if the next
+                    # lookup omits the number or an outer transaction rolls back.
+                    self.broker.observe_execution(org, number, order["symbol"], minimum)
+                    self.startup.hold_deals([candidate], finalize=False)
+                raise ValueError("原委託成交明細未齊，請稍後重新對帳")
+            with self.store.transaction():
+                self.bind_live_identity(oid, org, number)
+                self.store.apply_report(
+                    oid, report["status"], report["filled"], report["filled_value"], report["time"],
+                    raw_status if raw_status is not None else report["raw_status"], org, number,
+                    source_time=report.get("source_time", ""),
+                )
+
+    def sync_reports(self, owner, mode, *, paper_pending_only=False, originals_only=None, queried=()):
+        try:
+            return self._sync_reports(owner, mode, paper_pending_only, originals_only, queried)
+        finally:
+            # A notification can pause the strategy before this same batch posts
+            # its full cumulative amount. Publish only the final reason, even on error.
+            if mode == "live":
+                self.sync_paused_rejections()
+
+    def _sync_reports(self, owner, mode, paper_pending_only, originals_only, queried):
         local = [o for o in self.store.orders() if o["owner"] == owner]
+        selected = local if originals_only is None else [o for o in local if o["id"] in originals_only]
         if mode == "live":
-            recovered = self.recovery.missing_reports(local, reports)
+            remaining = [o for o in selected if o["filled"] < o["quantity"] and o["status"] != "not_sent"]
+            originals = [o for o in remaining if o["status"] in TERMINAL]
+            self.broker.watch_orders(remaining)
+            self.startup.hold_deals(originals, finalize=False)
+        reports = self.broker.reports() if mode == "live" else self.paper(owner).reports()
+        polled = reports
+        if mode == "live":
+            # Include hints first observed during this read, even if the cache has
+            # no matching cumulative quantity or a conflicting symbol.
+            self.startup.hold_deals(originals, finalize=False)
+            incomplete = [r for r in reports if r.get("fill_pending")]
+            if incomplete:
+                self.startup.hold_deals(remaining, incomplete, finalize=False)
+            # A rejection check already read these original orders this tick.
+            # Keep any new hold, but do not issue the same daily query twice.
+            lookup = [o for o in selected if o["id"] not in queried] if queried else selected
+            recovered = self.recovery.missing_reports(lookup, reports)
+            self.startup.hold_deals(originals, finalize=False)
             recovered_orgs = {r["broker_org"] for r in recovered}
             reports = [r for r in reports if r["broker_org"] not in recovered_orgs] + recovered
             manual = self.store.manual_originals()
             reports = [r for r in reports if (owner, r.get("symbol"), r.get("broker_org")) not in manual]
-        for order in local:
+        for order in selected:
             # PaperBroker.quote skips terminal orders. Keep their identities for ambiguity
             # checks, but don't replay them at every grid level. Reconciliation still scans all.
             if paper_pending_only and mode != "live" and order["status"] in TERMINAL and not order["unknown"]:
@@ -821,11 +978,27 @@ class Core:
                 )
             if len(matches) != 1 or ambiguous_owner:
                 if mode == "live" and order in self.store.pending():
-                    if not matches and self.broker.awaiting_identity(order["client_ref"]):
+                    if (not matches and self.broker.awaiting_identity(order["client_ref"])
+                            and not any(self.startup.same_reference(order, r) for r in reports)):
                         continue
                     self.fail(order["strategy_id"], "未唯一匹配券商委託；保留未知，不重送")
                 continue
             report = matches[0]
+            if (mode == "live" and order["status"] in TERMINAL and not order["unknown"]
+                    and report["filled"] < order["filled"]):
+                # A delayed cache snapshot cannot reopen an already settled order
+                # or pause the next, independent order in this grid.
+                continue
+            if report.get("fill_pending"):
+                # No cumulative quantity to post or zero-fill release to infer.
+                if report.get("fill_error"):
+                    self.fail(order["strategy_id"], report["fill_error"])
+                continue
+            if mode == "live" and report["filled"]:
+                if (decimal(report["price"]) != decimal(order["price"])
+                        or sum(1 for r in reports if self.startup.same_reference(order, r)) != 1):
+                    self.fail(order["strategy_id"], "原委託成交的單號或限價不一致，請查單並重新對帳")
+                    continue
             if (
                 order["status"] in TERMINAL
                 and not order["unknown"]
@@ -850,11 +1023,6 @@ class Core:
             ):
                 self.fail(order["strategy_id"], "委託識別欄位不一致")
                 continue
-            try:
-                self.store.bind_identity(order["id"], report["broker_org"], report["broker_id"])
-            except ValueError:
-                self.fail(order["strategy_id"], "券商委託身分衝突；保留未知，請查單")
-                continue
             new_rejection = report["status"] == "rejected" and (order["status"] != "rejected" or order["unknown"])
             message = (report.get("message") or "").strip(" \t\r\n|")
             was_pending = order["status"] not in TERMINAL or order["unknown"]
@@ -869,17 +1037,18 @@ class Core:
             elif order["status"] == report["status"] == "rejected" and not message and not order["unknown"]:
                 raw_status = order["raw_status"] or raw_status
             try:
-                self.store.apply_report(
-                    order["id"],
-                    report["status"],
-                    report["filled"],
-                    report["filled_value"],
-                    report["time"],
-                    raw_status,
-                    report["broker_org"],
-                    report["broker_id"],
-                    source_time=report.get("source_time", ""),
-                )
+                if mode == "live":
+                    if (report["filled"] < self.store.required_fill(order)
+                            and (not report["broker_id"] or report["broker_id"] == order["broker_id"])):
+                        continue
+                    self.apply_live_report(order["id"], report, raw_status)
+                else:
+                    self.store.bind_identity(order["id"], report["broker_org"], report["broker_id"])
+                    self.store.apply_report(
+                        order["id"], report["status"], report["filled"], report["filled_value"],
+                        report["time"], raw_status, report["broker_org"], report["broker_id"],
+                        source_time=report.get("source_time", ""),
+                    )
                 terminal_stopped = mode == "live" and self.recovery.stop_for_terminal_report(order, report)
                 if not terminal_stopped and new_rejection:
                     self.fail(order["strategy_id"], "委託遭拒：" + (message or "未取得原因，請查詢券商委託"))
@@ -894,6 +1063,7 @@ class Core:
                         self.store.set_fee(order["id"], "0", "離線撮合費用預設；可另行核對")
             except (ValueError, sqlite3.IntegrityError):
                 self.fail(order["strategy_id"], "成交累計或成本資料不一致，請對帳")
+        return polled
 
     def cmd_order_evidence(self, order_id):
         order = next((o for o in self.store.orders() if o["id"] == order_id), None)
@@ -1118,6 +1288,10 @@ class Core:
             held = self.broker.holdings(p.symbol, snapshot)
             matched = allocated <= held
             explanation = f"本地已分配 {allocated} 股／券商持股 {held} 股。請核對未分配部位、外部委託與可賣量；Qty只用作持股上限，不是券商可賣量保證。"
+            self.startup.hold_deals(self.startup.symbol_orders(row["owner"], p.symbol, terminal=True))
+            if self.startup.unsettled(row["owner"], p.symbol):
+                matched = False
+                explanation += " 同商品的原委託已收到成交通知，請等完整成交回報後重新對帳。"
         else:
             snapshot = self.paper(row["owner"]).positions()
             expected = {}
@@ -1146,18 +1320,21 @@ class Core:
             "broker": snapshot,
             "explanation": explanation,
         }
-        self.reconciliation[strategy_id] = result
         if confirm:
+            self.reconciliation.pop(strategy_id, None)
             if version != fingerprint or not matched or unknown:
                 raise ValueError("對帳版本已變或仍有差異／未知委託，不能確認")
-            if p.mode == "live":
-                self.inventory_offsets[(row["owner"], p.symbol)] = held - allocated
-            with self.store.transaction():
+            self.before_agent_commit()
+            with self.startup.settlement(row["owner"], p.symbol):
+                self.startup.require_settled(row)
                 self.store.db.execute(
                     "UPDATE strategies SET reconciled=1,reason='' WHERE id=?", (strategy_id,)
                 )
                 self.store.event("reconcile", "已重新核對並確認；需另按啟動", strategy_id)
+            if p.mode == "live":
+                self.inventory_offsets[(row["owner"], p.symbol)] = held - allocated
             self.quotes.pop(strategy_id, None)
+        self.reconciliation[strategy_id] = result
         return result
 
     def cmd_login(self, person_id, password, confirm_production=False):
@@ -1430,6 +1607,7 @@ class Core:
         return {"updated": True}
 
     def cmd_backup(self):
+        self.startup.checkpoint_deals()
         return {"file": self.store.backup(self.store.path.parent / "backups")}
 
     def cmd_report(self, day=None):
@@ -1569,14 +1747,14 @@ class Core:
         if self.broker.disconnected.is_set() and getattr(self.broker, "api", None):
             self.recover_connection()
             return
-        self.recovery.retry()
+        queried = self.recovery.retry()
         if self.owner:
             self.update_market()
         if self.shutdown_requested.is_set():
             return
         if not self.owner or (time.monotonic() - self.last_poll < 3 and not self.broker.dirty.is_set()):
             return
-        self.broker.dirty.clear()
+        dirty = self.broker.take_order_updates()
         self.last_poll = time.monotonic()
         active = [s for s in self.store.strategies() if s["status"] == "active" and s["mode"] != "demo"]
         watch_symbols = {s["params"]["symbol"] for s in active}
@@ -1586,8 +1764,10 @@ class Core:
         paper_symbols.update(o["symbol"] for o in self.store.pending() if o["owner"] == f"paper:{self.owner}")
         watch_symbols.update(paper_symbols)
         for mode in ("paper", "live"):
-            if any(o["owner"] == f"{mode}:{self.owner}" for o in self.store.pending()):
-                self.sync_reports(f"{mode}:{self.owner}", mode, paper_pending_only=mode == "paper")
+            orders = self.store.orders() if mode == "live" and dirty else self.store.pending()
+            if (any(o["owner"] == f"{mode}:{self.owner}" for o in orders)
+                    or mode == "live" and self.startup.pending_ids(f"live:{self.owner}")):
+                self.sync_reports(f"{mode}:{self.owner}", mode, paper_pending_only=mode == "paper", queried=queried)
         for symbol in watch_symbols:
             if self.shutdown_requested.is_set():
                 return
@@ -1698,6 +1878,8 @@ class Core:
             "events": self.store.rows("SELECT * FROM events ORDER BY id DESC LIMIT 100"),
             "report": self.store.report_summary(),
             "quotes": deepcopy(self.quotes),
+            "startup_limits": self.store.startup_limits(),
+            "ledger": self.store.ledger_status(),
             "quote_warnings": deepcopy(self.quote_warnings),
             "market": self.market.snapshot(ages),
             "reconciliation": deepcopy(self.reconciliation),
@@ -1722,7 +1904,7 @@ for _name in [n for n in vars(Core) if n.startswith("cmd_")] + ["on_quote", "syn
 
 
 class Service:
-    """One actor owns SDK and SQLite. HTTP only reads immutable snapshots."""
+    """One actor owns trading, session changes and SQLite, and admits isolated market reads."""
 
     # Only a phase transition or measured SQLite progress can extend a slow startup.
     STARTUP_STEP_TIMEOUT = 90
@@ -1730,6 +1912,8 @@ class Service:
 
     def __init__(self, path, core_factory=Core, startup_timeout=DEFAULT_STARTUP_TIMEOUT):
         self.path = Path(path)
+        self.agent = None
+        self.lab_feed = DailyFeed(self)
         self.audit = Audit(self.path.parent / "logs")
         self.core_factory = core_factory
         self.commands = queue.Queue(maxsize=64)
@@ -1984,6 +2168,7 @@ class Service:
             while not self.stop_event.is_set():
                 cid, action, payload = self.next_command()
                 if cid:
+                    account_desk = self.agent if action in {"shutdown", "logout", "select_account", "login"} else None
                     context = COMMAND.set(cid)
                     # Keep receipt writes on the actor, outside the admission lock.
                     self.audit.emit("command_received", action=action)
@@ -1991,7 +2176,14 @@ class Service:
                         self._retire_commands(cid, retire_running=False)
                     self.audit.emit("command_started", action=action)
                     try:
-                        value = core.handle(action, payload)
+                        if action == "_lab_daily":
+                            value = self.lab_feed.dispatch(core, **payload)
+                        elif action == "_agent" and self.agent:
+                            value = self.agent.execute(core, **payload)
+                        else:
+                            if account_desk and (core.owner or action in {"shutdown", "logout"}):
+                                account_desk.close()
+                            value = core.handle(action, payload)
                         result = {"id": cid, "status": "done", "result": value}
                     except Exception as exc:
                         # Never expose vendor exception payloads or submitted credentials.
@@ -2013,14 +2205,18 @@ class Service:
                         "command_finished",
                         action=action,
                         status=result["status"],
-                        result=result.get("result"),
+                        result=None if action == "_agent" else result.get("result"),
                         message=result.get("message"),
                     )
                     COMMAND.reset(context)
                     # A completed command and its state are one publication. Background
                     # SDK work may block; it must not leave readers with pre-command state.
                     command_state = core.snapshot()
-                    with self.lock:
+                    # Never hold the desk lock over a broker call. Publish the first
+                    # account binding and its state together, before exposing success.
+                    with account_desk.lock if account_desk else nullcontext(), self.lock:
+                        if account_desk:
+                            account_desk.account_changed(action, command_state, result["status"] == "done")
                         self.state = command_state
                         if core.closing and result.get("result", {}).get("shutdown"):
                             # Publish terminal success only after DB/SDK cleanup below.

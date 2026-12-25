@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 ZERO = Decimal("0")
 ET = ZoneInfo("America/New_York")
@@ -45,6 +45,21 @@ class StrategyInput(BaseModel):
     end_date: date
     quote_max_age: int = Field(default=15, ge=1, le=60)
     pause_buys_below_lower: bool = Field(default=False, strict=True)
+    startup_policy: Literal["continue", "limit", "recross"] = Field(
+        default="continue",
+        description="啟動即觸價時逐格補齊、限制補格數，或等價格重新穿越。")
+    startup_max_levels: int = Field(default=1, gt=0, le=1000000, strict=True,
+                                    description="僅 limit 使用，整段啟動補格共用，重啟不歸零。")
+
+    @model_serializer(mode="wrap")
+    def serialize_settings(self, handler):
+        # Preserve old default payloads and portable parameter identities on Pydantic 2.9+.
+        values = handler(self)
+        if self.startup_policy == "continue":
+            values.pop("startup_policy", None)
+        if self.startup_max_levels == 1:
+            values.pop("startup_max_levels", None)
+        return values
 
     @field_validator("name", "symbol")
     @classmethod

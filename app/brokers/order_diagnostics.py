@@ -1,6 +1,7 @@
 """Public US report fields only; no vendor internals or credential-bearing rows."""
 
 import hashlib
+from collections import Counter
 from pathlib import Path
 
 from ..audit import Redactor
@@ -54,7 +55,7 @@ def text(value):
 
 
 def error_catalog(path=None):
-    """Follow SDK 2.1.2's working-directory UTF-8 lookup, preserving collisions."""
+    """Follow the SDK's working-directory UTF-8 lookup, preserving collisions."""
     path = Path(path) if path else Path.cwd() / "errMsg.ini"
     try:
         data = path.read_bytes()
@@ -97,6 +98,29 @@ def normalize_rows(records, symbol, catalog, redactor=None):
         row["exe_label"] = EXECUTIONS.get(row["exe_status_code"], "未知狀態，保留原值")
         rows.append(row)
     return rows
+
+
+def side(value):
+    return {
+        "B": "buy", "Buy": "buy", "買進": "buy", "買": "buy",
+        "S": "sell", "Sell": "sell", "賣出": "sell", "賣": "sell",
+    }.get(str(value), "unknown")
+
+
+def canceled_remainder(row):
+    # On a successful cancellation OrderReport can mark all *remaining*
+    # shares settled (execution code 2) even when only part of qty traded.
+    return text(row.get("action")) == "1" and text(row.get("sales_status_code")) == "2"
+
+
+def duplicate_references(records, original_key, number_key):
+    """Check the whole order response before discarding other symbols or filling in missing IDs."""
+    originals, numbers = Counter(), Counter()
+    for row in records:
+        originals[text(row.get(original_key))] += 1
+        numbers[text(row.get(number_key))] += 1
+    return ({key for key, n in originals.items() if key and n > 1},
+            {key for key, n in numbers.items() if key and n > 1})
 
 
 def report_matches(order, report):

@@ -8,8 +8,11 @@ from contextlib import nullcontext
 from copy import deepcopy
 from datetime import timedelta
 
-from .brokers.order_diagnostics import error_catalog, normalize_rows, report_matches, text as report_text
-from .brokers.superpy import shares, source_time
+from .brokers.order_diagnostics import (
+    canceled_remainder, error_catalog, normalize_rows, report_matches, side,
+    text as report_text,
+)
+from .brokers.superpy import execution_value, shares, source_time
 from .models import ET, TERMINAL, TW, decimal, utcnow
 from .market_clock import market_now, market_sample, market_tick
 from .storage import encode
@@ -26,23 +29,11 @@ def report_identity(report):
     return digest([report.get(k) for k in ("symbol", "orig_seqnum", "orderno", "create_time")])
 
 
-def side(value):
-    return {
-        "B": "buy",
-        "Buy": "buy",
-        "買進": "buy",
-        "買": "buy",
-        "S": "sell",
-        "Sell": "sell",
-        "賣出": "sell",
-        "賣": "sell",
-    }.get(str(value), "unknown")
-
-
 def compatible(order, report):
     try:
         return (
-            order["symbol"] == report["symbol"]
+            not report.get("identity_conflict")
+            and order["symbol"] == report["symbol"]
             and order["side"] == side(report["BuySell"])
             and order["quantity"] == shares(report["qty"])
             and decimal(order["price"]) == decimal(report["price"])
@@ -55,14 +46,23 @@ def compatible(order, report):
 
 
 def normalized(report, executions, timezone):
+    if report.get("identity_conflict"):
+        raise ValueError("原始序號或委託號碼與其他委託衝突，請先查單")
     qty = shares(report["exe_qty"] or "0")
     action, status = report["action"], report["sales_status_code"]
     if action not in {"", "0", "1"}:
         raise ValueError("委託有改量／替換歷程，請逐筆核對原始單，不能直接認領")
-    if report["exe_status_code"] == "2":
+    if canceled_remainder(report):
+        if not report["exe_qty"] or (report["exe_status_code"] in {"1", "2"} and not qty):
+            raise ValueError("刪單成功，成交股數仍待查核")
+        requested = shares(report["qty"])
+        if qty > requested:
+            raise ValueError("累計成交超出委託股數，請重新對帳")
+        state = "filled" if qty and qty == requested else "canceled"
+    elif report["exe_status_code"] == "2":
+        if not qty or qty != shares(report["qty"]):
+            raise ValueError("全數成交通知與累計股數不符，請重新對帳")
         state = "filled"
-    elif action == "1" and status == "2":
-        state = "canceled"
     elif status in {"3", "6", "9"} and action != "1":
         state = "canceled" if qty else "rejected"
     elif status in {"4", "5"}:
@@ -72,15 +72,11 @@ def normalized(report, executions, timezone):
     else:
         raise ValueError("券商尚無可確認的委託終態／有效狀態，先保留未知")
     value, stamp, raw_times = decimal(0), None, []
-    if qty:
-        fills = [
-            r
-            for r in executions
-            if r.get("orderno") == report["orderno"]
-            and report["orderno"]
-            and r.get("symbol") == report["symbol"]
-            and side(r.get("trade_type")) == side(report["BuySell"])
-        ]
+    fills = [r for r in executions if report["orderno"] and r.get("orderno") == report["orderno"]]
+    direction = side(report["BuySell"])
+    if any(r.get("symbol") != report["symbol"] or side(r.get("trade_type")) != direction for r in fills):
+        raise ValueError("同一委託號碼有不同商品或方向的成交，請查單")
+    if qty or fills:
         if not fills or sum(shares(r.get("exe_qty", 0)) for r in fills) != qty:
             raise ValueError("成交明細與委託累計量未吻合；請補查 ExecReport，不以均價猜入帳")
         raw_times = [str(r.get("trade_date", "")) for r in fills]
@@ -90,7 +86,8 @@ def normalized(report, executions, timezone):
                 stamp = max(dates).isoformat()
         except (ValueError, TypeError, OverflowError, OSError):
             pass  # A missing calendar attribution does not invalidate confirmed quantity/value.
-        value = sum((shares(r["exe_qty"]) * decimal(r["exe_price"]) for r in fills), decimal(0))
+        value = execution_value(direction, report["price"] or None,
+                                ((r["exe_qty"], r["exe_price"]) for r in fills))
     return {
         "status": state,
         "filled": qty,
@@ -323,7 +320,7 @@ class Recovery:
             source_note = "（errMsg.ini 對照）" if check["rejection_reason_source"] == "errMsg.ini" else ""
             state["cause"] = f"委託遭拒：{details}{source_note}"
             with c.store.transaction():
-                c.store.bind_identity(order["id"], order["broker_org"], report["orderno"])
+                c.bind_live_identity(order["id"], order["broker_org"], report["orderno"])
                 c.store.apply_report(
                     order["id"], "rejected", 0, "0", None, state["cause"], order["broker_org"], report["orderno"],
                 )
@@ -585,7 +582,10 @@ class Recovery:
                 due.append(sid)
         if due:
             # None preserves the real completion clock; a supplied clock is for deterministic replay.
+            checked = {self.states[sid]["order_id"] for sid in due
+                       if self.states.get(sid, {}).get("origin") == "rejection"}
             self.resume_reconnected(c.reconnect_resume, now, due)
+            return checked
 
     def inventory_query(self, symbols, evidence=None, phase="initial"):
         observation = {
@@ -811,18 +811,7 @@ class Recovery:
                                 data = normalized(
                                     candidates[0], snapshot["executions"], c.broker.report_timezone
                                 )
-                                c.store.bind_identity(order["id"], data["broker_org"], data["broker_id"])
-                                c.store.apply_report(
-                                    order["id"],
-                                    data["status"],
-                                    data["filled"],
-                                    data["filled_value"],
-                                    data["time"],
-                                    data["raw_status"],
-                                    data["broker_org"],
-                                    data["broker_id"],
-                                    source_time=data["source_time"],
-                                )
+                                c.apply_live_report(order["id"], data)
                                 c.store.event("reconnect_order_reconciled", data["raw_status"], sid)
                                 if data["status"] in {"rejected", "canceled", "expired"}:
                                     terminal_problem = (
@@ -894,7 +883,7 @@ class Recovery:
                     observation = checks[sid].get("order_observation")
                     if observation is not None and c.store.db.in_transaction:
                         raise ValueError("前次查核尚未完成寫入，暫不恢復監控")
-                    with c.store.transaction():
+                    with c.startup.settlement(row["owner"], row["params"]["symbol"]):
                         self.persist_check(checks[sid], "eligible")
                         c.audit.require_writable()
                         c.store.db.execute("UPDATE strategies SET reconciled=1,reason='' WHERE id=?", (sid,))
@@ -961,7 +950,7 @@ class Recovery:
             "positions": c.store.current_position_rows(),
         }
 
-    def fetch(self, strategies, evidence=None):
+    def fetch(self, strategies, evidence=None, *, confirming=False):
         c = self.core
         live = [s for s in strategies if s["mode"] == "live"]
         result = {"reports": [], "executions": [], "holdings": {}, "cached": []}
@@ -969,6 +958,18 @@ class Recovery:
             return result
         c.broker.require_selected()
         symbols = {s["params"]["symbol"] for s in live}
+        # The grid's old orders have proven identities. They are not the
+        # unpaired in-flight orders below, which still need explicit consent.
+        owner = f"live:{c.owner}"
+        originals = {o["id"] for symbol in symbols
+                     for o in c.startup.symbol_orders(owner, symbol, terminal=True)}
+        if originals:
+            if confirming:
+                # Observe newly visible fills, but never use a stale projection to
+                # authorize them. The final transaction checks their identities.
+                c.broker.reports()
+            else:
+                c.sync_reports(owner, "live", originals_only=originals)
         try:
             positions = self.inventory_query(symbols, evidence)
             result["holdings"] = {symbol: c.broker.holdings(symbol, positions) for symbol in symbols}
@@ -989,15 +990,19 @@ class Recovery:
                              and (not prior_sales or report_identity(r) not in prior_sales)]
         try:
             result["cached"] = [
-                {k: r.get(k) for k in ("broker_org", "broker_id", "tracked_ref", "client_ref")}
+                {k: r.get(k) for k in ("broker_org", "broker_id", "tracked_ref", "client_ref", "symbol",
+                                      "side", "tracking_conflict", "fill_error")}
                 for r in c.broker.reports()
             ]
+            for report in result["reports"]:
+                if self.cache_conflict(report, result["cached"]):
+                    report["identity_conflict"] = True
         except Exception:
             pass  # Complete report remains useful; never infer an identity from a failed cache read.
         result["cached"].sort(key=digest)
         return result
 
-    def report_snapshot(self, symbols, originals=None, evidence=None):
+    def report_snapshot(self, symbols, originals=None, evidence=None, *, full=False, on_query=None, order_ids=()):
         c = self.core
         result = {"reports": [], "executions": []}
         queries = evidence.setdefault("report_queries", []) if evidence is not None else []
@@ -1018,23 +1023,49 @@ class Recovery:
                 )
                 raise
 
+        def validate_symbols(records, label):
+            if not full:
+                return
+            if not isinstance(records, list):
+                raise ValueError(f"券商{label}報表格式不符，無法核對")
+            for row in records:
+                code = row.get("symbol") if isinstance(row, dict) else None
+                if (not isinstance(code, str) or code.strip().lower() in {"", "none", "nan", "null", "<na>"}
+                        or (code.strip().upper() in symbols and code.strip().upper() != code)):
+                    raise ValueError(f"券商{label}報表商品資料不明確，無法核對")
+
+        if on_query:
+            on_query("orders")
         rows = query("SubAccount.OrderReport", c.broker.api.SubAccount.OrderReport)
+        duplicate_orgs, duplicate_numbers = c.broker.observe_order_rows(rows)
+        validate_symbols(rows, "委託")
         rejection_lookup = symbols is None
-        if rejection_lookup:
-            # Look at every row naming this original sequence, including conflicting symbols.
-            rows = [r for r in rows if report_text(r.get("orig_seqnum")) in originals]
+        if originals is not None:
+            # A symbol filter applied first could make a conflicting identity
+            # look unique. Keep every row referring to the original order.
+            rows = [r for r in rows if report_text(r.get("orig_seqnum")) in originals
+                    or report_text(r.get("orderno")) in order_ids]
             symbols = {report_text(r.get("symbol")) for r in rows}
         catalog, _ = error_catalog()
         for symbol in sorted(symbols):
             result["reports"].extend(normalize_rows(rows, symbol, catalog, c.audit.redactor))
-        if originals is not None:
-            result["reports"] = [r for r in result["reports"] if r["orig_seqnum"] in originals]
+        order_ids = set(order_ids)
+        for r in result["reports"]:
+            if r["orderno"]:
+                order_ids.add(r["orderno"])
+            if r["orig_seqnum"] in duplicate_orgs or r["orderno"] in duplicate_numbers:
+                r["identity_conflict"] = True
         queries[-1]["rows"] = deepcopy(result["reports"])
-        if not rejection_lookup and any(shares(r["exe_qty"] or "0") for r in result["reports"]):
+        if full or (not rejection_lookup and any(shares(r["exe_qty"] or "0") for r in result["reports"])):
             fields = ("symbol", "orderno", "trade_type", "exe_qty", "exe_price", "trade_date")
+            if on_query:
+                on_query("executions")
             fills = query("SubAccount.ExecReport", c.broker.api.SubAccount.ExecReport)
+            c.broker.observe_execution_rows(fills)
+            validate_symbols(fills, "成交")
             result["executions"] = [
-                {k: str(r.get(k, "")) for k in fields} for r in fills if r.get("symbol") in symbols
+                {k: report_text(r.get(k)) for k in fields} for r in fills
+                if report_text(r.get("symbol")) in symbols or report_text(r.get("orderno")) in order_ids
             ]
             queries[-1]["rows"] = deepcopy(result["executions"])
         for key in ("reports", "executions"):
@@ -1045,11 +1076,25 @@ class Recovery:
         """Resolve known orders whose cache entry is absent or lacks a usable status."""
         c = self.core
         pending_ids = {o["id"] for o in c.store.pending()}
+        waiting = c.startup.pending_ids(f"live:{c.owner}")
         missing = []
         for order in local:
-            if order["id"] not in pending_ids or not order["broker_org"]:
+            if not order["broker_org"] or (order["id"] not in pending_ids and order["id"] not in waiting):
                 continue
             matches = [r for r in cached if report_matches(order, r)]
+            if order["id"] in waiting:
+                # An older partial, like a stale zero, can require a fresh lookup.
+                # A conflicting identity or invalid price must never be bypassed.
+                related = [r for r in cached if c.startup.same_reference(order, r)]
+                if related and (len(related) != 1 or related != matches
+                                or related[0]["filled"] >= c.store.required_fill(order)
+                                or related[0].get("fill_error")
+                                or related[0].get("tracking_conflict")
+                                or any(related[0][k] != order[k] for k in ("symbol", "side", "quantity"))
+                                or decimal(related[0]["price"]) != decimal(order["price"])):
+                    continue
+                missing.append(order)
+                continue
             if not matches or (
                 len(matches) == 1
                 and not matches[0].get("tracking_conflict")
@@ -1065,13 +1110,25 @@ class Recovery:
         result = []
         try:
             snapshot = self.report_snapshot(
-                {o["symbol"] for o in missing}, {o["broker_org"] for o in missing}
+                {o["symbol"] for o in missing}, {o["broker_org"] for o in missing},
+                order_ids={o["broker_id"] for o in missing if o["broker_id"]},
             )
             for order in missing:
+                if order["id"] in waiting:
+                    related = [r for r in snapshot["reports"] if r["orig_seqnum"] == order["broker_org"]
+                               or (order["broker_id"] and order["broker_id"] == r["orderno"])]
+                    if len(related) != 1 or not shares(related[0]["exe_qty"] or "0"):
+                        continue
                 for report in snapshot["reports"]:
                     if not compatible(order, report) or order["broker_org"] != report["orig_seqnum"]:
                         continue
-                    data = normalized(report, snapshot["executions"], c.broker.report_timezone)
+                    if self.cache_conflict(report, cached):
+                        continue
+                    try:
+                        data = normalized(report, snapshot["executions"], c.broker.report_timezone)
+                    except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+                        c.audit.emit("recovery_tracking_unconfirmed", error_type=type(exc).__name__)
+                        continue
                     result.append(
                         {
                             **data,
@@ -1085,6 +1142,19 @@ class Recovery:
             c.audit.emit("recovery_tracking_unconfirmed", error_type=type(exc).__name__)
             return []  # Existing sync marks unresolved orders for reconciliation; never fabricate fills.
         return result
+
+    @staticmethod
+    def cache_conflict(report, cached):
+        org, number = report["orig_seqnum"], report["orderno"]
+        return any(
+            (org and r["broker_org"] == org or number and r["broker_id"] == number)
+            and (r.get("tracking_conflict") or r.get("fill_error")
+                 or (org and r["broker_org"] and r["broker_org"] != org)
+                 or (number and r["broker_id"] and r["broker_id"] != number)
+                 or (r.get("symbol") and r["symbol"] != report["symbol"])
+                 or (r.get("side") and r["side"] != side(report["BuySell"])))
+            for r in cached
+        )
 
     def preview(self, strategy_ids=None, report_timezone=None):
         c = self.core
@@ -1103,6 +1173,8 @@ class Recovery:
         strategies = [s for s in eligible if s["id"] in ids]
         snapshot = self.fetch(strategies)
         local = self.local_state(ids)
+        # A definite late fill can pause a strategy and change its position.
+        strategies = local["strategies"]
         inventory = {}
         for strategy in local["strategies"]:
             if strategy["mode"] != "live":
@@ -1111,6 +1183,7 @@ class Recovery:
             if symbol in inventory:
                 continue
             owner = strategy["owner"]
+            waiting = c.startup.unsettled(owner, symbol)
             positions = [
                 {key: row[key] for key in ("strategy_id", "name", "quantity")}
                 for row in local["positions"]
@@ -1121,7 +1194,8 @@ class Recovery:
                 "broker_quantity": snapshot["holdings"][symbol],
                 "allocated_quantity": sum(row["quantity"] for row in positions),
                 "positions": positions,
-                "pending": any(
+                "pending_original": waiting,
+                "pending": waiting or any(
                     order["strategy_id"] in eligible_ids and order["owner"] == owner and order["symbol"] == symbol
                     and (order["unknown"] or order["status"] not in TERMINAL)
                     for order in local["orders"]
@@ -1200,8 +1274,10 @@ class Recovery:
                         "basis": "identity" if len(strong) == 1 else "manual",
                     }
                 )
+            if s["status"] != "active" and not row["orders"]:
+                row["startup"] = c.startup.estimate(s["id"], issue=True)
             view.append(row)
-        version = digest([local, snapshot, report_timezone])
+        version = digest([local, snapshot, report_timezone, [r.get("startup") for r in view]])
         self.plan = {
             "version": version,
             "ids": ids,
@@ -1231,7 +1307,7 @@ class Recovery:
         local = self.local_state(plan["ids"])
         if digest(local) != digest(plan["local"]):
             raise ValueError("本地委託／策略已更新，請重新查核")
-        fresh = self.fetch(local["strategies"])
+        fresh = self.fetch(local["strategies"], confirming=True)
         if digest(fresh) != digest(plan["snapshot"]):
             raise ValueError("券商回報或庫存已更新，請重新查核後確認")
         allowed = {o["id"] for s in plan["view"] for o in s["orders"]}
@@ -1255,7 +1331,8 @@ class Recovery:
                 )
                 continue
             try:
-                with c.store.transaction():
+                owner = f"live:{c.owner}" if s["mode"] == "live" else s["mode"]
+                with c.startup.settlement(owner, s["symbol"]):
                     for item in s["orders"]:
                         key = selections.get(item["id"], "")
                         if key not in {o["key"] for o in item["options"]}:
@@ -1264,18 +1341,7 @@ class Recovery:
                         data = normalized(
                             report, fresh["executions"], plan["timezone"] or c.broker.report_timezone
                         )
-                        c.store.bind_identity(item["id"], data["broker_org"], data["broker_id"])
-                        c.store.apply_report(
-                            item["id"],
-                            data["status"],
-                            data["filled"],
-                            data["filled_value"],
-                            data["time"],
-                            data["raw_status"],
-                            data["broker_org"],
-                            data["broker_id"],
-                            source_time=data["source_time"],
-                        )
+                        c.apply_live_report(item["id"], data)
                         basis = (
                             "identity" if item["basis"] == "identity" and key == item["choice"] else "manual"
                         )
@@ -1328,7 +1394,10 @@ class Recovery:
                 message, status = "已完成對帳", "reconciled"
                 if start:
                     row = c.store.strategy(s["id"])
-                    c.cmd_start(s["id"], row["revision"], confirm_live=True)
+                    # Pairing a previous fill can advance the anchor and inventory.
+                    # No pre-pairing projection may authorize a new multi-level episode.
+                    c.cmd_start(s["id"], row["revision"], confirm_live=True,
+                                startup_id=s.get("startup", {}).get("startup_id"))
                     message, status = "已恢復監控；在途委託持續追蹤、不重送", "active"
                 if not c.store.position(s["id"])["time_complete"]:
                     message += "；成交時間待核對，不影響監控（日期損益暫不確定）"
@@ -1339,7 +1408,9 @@ class Recovery:
             "recovery_confirmed", version=version, start=start, selections=selections, results=results
         )
         for s in plan["view"]:
-            if s["mode"] == "live" and any(r["id"] == s["id"] and r["status"] != "blocked" for r in results):
+            if (s["mode"] == "live" and s["status"] != "active"
+                    and any(r["id"] == s["id"] and r["status"] != "blocked" for r in results)
+                    and not c.startup.unsettled(f"live:{c.owner}", s["symbol"])):
                 allocated = sum(
                     r["quantity"]
                     for r in c.store.current_position_rows()

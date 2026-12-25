@@ -583,7 +583,7 @@ wheels = [
 
 [[package]]
 name = "kgi-us-grid-web"
-version = "0.1.21"
+version = "0.1.22"
 source = { virtual = "." }
 dependencies = [
     { name = "exchange-calendars" },
@@ -615,7 +615,7 @@ dev = [
 requires-dist = [
     { name = "exchange-calendars", specifier = ">=4.7,<5" },
     { name = "fastapi", specifier = ">=0.115,<1" },
-    { name = "kgisuperpy", marker = "extra == 'broker'", specifier = "==2.1.2" },
+    { name = "kgisuperpy", marker = "extra == 'broker'", specifier = "==2.1.5" },
     { name = "openpyxl", specifier = ">=3.1,<4" },
     { name = "paramiko", marker = "extra == 'broker'", specifier = ">=3,<5" },
     { name = "pydantic", specifier = ">=2.9,<3" },
@@ -637,7 +637,7 @@ dev = [
 
 [[package]]
 name = "kgisuperpy"
-version = "2.1.2"
+version = "2.1.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
@@ -656,7 +656,7 @@ dependencies = [
     { name = "websocket-client" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0a/45/eecb9f0faa704b8871ab8ff9db5663cdf386bd7487a4e54ad09888f2f224/kgisuperpy-2.1.2-py3-none-any.whl", hash = "sha256:e7646d842da18d7b92b9db5e4d3a41f307220dc37e3554118134a86253274d70", size = 10882005, upload-time = "2026-09-22T06:16:08.748Z" },
+    { url = "https://files.pythonhosted.org/packages/44/21/416c88000e382b1f7cb7b7b0a95d479c2ed77c952d8d8db5fac4760ab5d2/kgisuperpy-2.1.5-py3-none-any.whl", hash = "sha256:7a609aa500ad672ce82c9ea10ce8a7bc612f059e89a1c98140fe0ab47efdab9b", size = 11867436, upload-time = "2026-12-24T06:11:26.858Z" },
 ]
 
 [[package]]

@@ -75,6 +75,63 @@ fn emit(value: Value) {
     let _ = output.flush();
 }
 
+fn download(webview: tauri::Webview, event: DownloadEvent<'_>) -> bool {
+    match event {
+        DownloadEvent::Requested { destination, .. } => {
+            let name = destination.file_name().unwrap_or_default().to_string_lossy();
+            let Some(path) = rfd::FileDialog::new().set_parent(&webview.window()).set_file_name(name.as_ref()).save_file() else { return false };
+            *destination = path;
+        }
+        DownloadEvent::Finished { success, .. } => {
+            emit(json!({"event":"download_finished","success":success}));
+        }
+        _ => {}
+    }
+    true
+}
+
+struct LabWindow {
+    url: Url,
+    profile: std::path::PathBuf,
+}
+
+// Creating a second WebView2 must not block the main window's event loop.
+// Only the main window has this command. The caller cannot supply a URL or path.
+#[tauri::command]
+async fn open_lab(window: WebviewWindow) -> Result<(), String> {
+    let app = window.app_handle();
+    if window.label() != "main" || app.state::<CloseState>().0.load(Ordering::Acquire) {
+        return Err("工作台正在結束".into());
+    }
+    let lab = if let Some(existing) = app.get_webview_window("lab") {
+        existing
+    } else {
+        let config = app.state::<LabWindow>();
+        let allowed = config.url.clone();
+        WebviewWindowBuilder::new(app, "lab", WebviewUrl::External(allowed.clone()))
+            .title("美股網格實驗室 ｜ Grid Lab")
+            .inner_size(1320.0, 880.0).min_inner_size(720.0, 540.0)
+            .background_color(tauri::window::Color(18, 18, 18, 255))
+            .data_directory(config.profile.clone()).incognito(true)
+            .zoom_hotkeys_enabled(true).disable_drag_drop_handler()
+            .on_navigation(move |url| url == &allowed)
+            .on_new_window(|url, _| {
+                if url.scheme() == "https" {
+                    emit(json!({"event":"external_link","url":url.as_str()}));
+                }
+                NewWindowResponse::Deny
+            })
+            .on_download(download)
+            .build().map_err(|_| "實驗室視窗無法開啟".to_string())?
+    };
+    if app.state::<CloseState>().0.load(Ordering::Acquire) {
+        let _ = lab.close();
+        return Err("工作台正在結束".into());
+    }
+    lab.show().and_then(|_| lab.unminimize()).and_then(|_| lab.set_focus())
+        .map_err(|_| "無法切換至實驗室".to_string())
+}
+
 #[tauri::command]
 fn close_completed_window(
     window: WebviewWindow,
@@ -117,13 +174,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let profile = args.next().ok_or("missing webview data directory")?;
     let origin = url.origin();
     let initialization = format!(
-        "if(location.origin==={}){{window.__GRID_DESKTOP__=true;window.gridDesktop={{closeCompletedWindow:()=>window.__TAURI_INTERNALS__.invoke('close_completed_window')}};}}",
+        "if(location.origin==={}){{window.__GRID_DESKTOP__=true;window.gridDesktop={{openLab:()=>window.__TAURI_INTERNALS__.invoke('open_lab'),closeCompletedWindow:()=>window.__TAURI_INTERNALS__.invoke('close_completed_window')}};}}",
         serde_json::to_string(&url.origin().ascii_serialization())?
     );
     tauri::Builder::default()
         .manage(CloseState::default())
+        .manage(LabWindow { url: url.join("lab")?, profile: std::path::PathBuf::from(&profile) })
         .manage(FirstFrame::default())
-        .invoke_handler(tauri::generate_handler![close_completed_window, frame_ready])
+        .invoke_handler(tauri::generate_handler![close_completed_window, frame_ready, open_lab])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url))
                 .title("美股網格工作台")
@@ -150,20 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         present(window);
                     }
                 })
-                .on_download(|webview, event| {
-                    match event {
-                        DownloadEvent::Requested { destination, .. } => {
-                            let name = destination.file_name().unwrap_or_default().to_string_lossy();
-                            let Some(path) = rfd::FileDialog::new().set_parent(&webview.window()).set_file_name(name.as_ref()).save_file() else { return false };
-                            *destination = path;
-                        }
-                        DownloadEvent::Finished { success, .. } => {
-                            emit(json!({"event":"download_finished","success":success}));
-                        }
-                        _ => {}
-                    }
-                    true
-                })
+                .on_download(download)
                 .build()?;
             let handle = app.handle().clone();
             window.on_window_event(move |event| match event {
@@ -175,6 +220,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 WindowEvent::Resized(_) => {
                     if let Some(window) = handle.get_webview_window("main") {
                         emit(json!({"event":"visibility","hidden":window.is_minimized().unwrap_or(false)}));
+                    }
+                }
+                WindowEvent::Destroyed => {
+                    if let Some(lab) = handle.get_webview_window("lab") {
+                        let _ = lab.close();
                     }
                 }
                 _ => {}

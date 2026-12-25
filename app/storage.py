@@ -4,7 +4,9 @@ from copy import deepcopy
 from datetime import datetime
 import json
 from pathlib import Path
+import re
 import sqlite3
+from stat import S_ISREG
 import uuid
 
 from .accounting import project
@@ -15,7 +17,14 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
+
+# Store and read-only restore must agree on the layout after each append.
+FILL_TIME_MIGRATION = {
+    "time_quality": "ALTER TABLE fills ADD COLUMN time_quality TEXT NOT NULL DEFAULT 'source'",
+    "source_time": "ALTER TABLE fills ADD COLUMN source_time TEXT NOT NULL DEFAULT ''",
+}
+SETTLEMENT_MIGRATION = "ALTER TABLE orders ADD COLUMN settlement_currency TEXT NOT NULL DEFAULT 'unknown'"
 
 
 SCHEMA = """
@@ -35,6 +44,8 @@ CREATE TABLE IF NOT EXISTS strategies(
  reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, import_key TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS strategy_runs(id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL REFERENCES strategies(id),
  revision INTEGER NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, stop_policy TEXT);
+CREATE TABLE IF NOT EXISTS startup_guards(
+ strategy_id TEXT PRIMARY KEY REFERENCES strategies(id), data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS order_intents(id TEXT PRIMARY KEY, strategy_id TEXT NOT NULL REFERENCES strategies(id),
  kind TEXT NOT NULL, parent_id TEXT, request_key TEXT UNIQUE NOT NULL, outcome TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS orders(
@@ -81,16 +92,13 @@ class Store:
             raise ValueError("資料庫版本較新；請使用對應程式，不會降版")
         self.db.executescript(SCHEMA)
         columns = {r[1] for r in self.db.execute("PRAGMA table_info(fills)")}
-        if "time_quality" not in columns:
-            self.db.execute("ALTER TABLE fills ADD COLUMN time_quality TEXT NOT NULL DEFAULT 'source'")
-        if "source_time" not in columns:
-            self.db.execute("ALTER TABLE fills ADD COLUMN source_time TEXT NOT NULL DEFAULT ''")
+        for column, statement in FILL_TIME_MIGRATION.items():
+            if column not in columns:
+                self.db.execute(statement)
         order_columns = {r[1] for r in self.db.execute("PRAGMA table_info(orders)")}
         if "settlement_currency" not in order_columns:
             self.db.execute("BEGIN IMMEDIATE")
-            self.db.execute(
-                "ALTER TABLE orders ADD COLUMN settlement_currency TEXT NOT NULL DEFAULT 'unknown'"
-            )
+            self.db.execute(SETTLEMENT_MIGRATION)
             # Before v3, strategy currency was immutable. Capture it once; never
             # derive historical settlement from an editable strategy thereafter.
             for strategy in self.strategies():
@@ -118,6 +126,8 @@ class Store:
         self._summary_cache = None
         self._manual_originals = None
         self._summary_key = None
+        self._upgrade_reminder = bool(self.db.execute("SELECT 1 FROM strategies LIMIT 1").fetchone())
+        self._verified_backups = self._load_backups()
         self.db.executescript("CREATE TEMP TABLE display_revision(value INTEGER NOT NULL); INSERT INTO display_revision VALUES(0);")
         for name, operation, condition in (
             ("strategy_insert", "INSERT ON strategies", ""),
@@ -257,17 +267,51 @@ class Store:
     def pending(self, sid=None):
         return [o for o in self.orders(sid) if o["status"] not in TERMINAL or o["unknown"]]
 
+    def require_schema(self, required):
+        if not self.db.in_transaction:
+            raise RuntimeError("相容性標記須與資料一起寫入")
+        current = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if current < required:
+            self.db.execute(f"PRAGMA user_version={required}")
+            self.db.executemany("INSERT OR IGNORE INTO schema_migrations VALUES(?,?)",
+                                [(v, utcnow().isoformat()) for v in range(current + 1, required + 1)])
+
+    def startup_guard(self, sid):
+        row = self.db.execute("SELECT data FROM startup_guards WHERE strategy_id=?", (sid,)).fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def required_fill(self, order):
+        """Older pending entries mean a notification without a known quantity."""
+        gate = self.startup_guard(order["strategy_id"])
+        if order["id"] not in gate.get("pending_deals", ()):
+            return 0
+        return gate.get("pending_minimum", {}).get(order["id"], 1)
+
+    def startup_limits(self):
+        result = {}
+        for sid, raw in self.db.execute("SELECT strategy_id,data FROM startup_guards"):
+            data = json.loads(raw)
+            result[sid] = {k: data[k] for k in ("side", "wait", "used") if k in data}
+            if data.get("review"):
+                result[sid]["needs_review"] = True
+        return result
+
+    def save_guard(self, sid, data):
+        if not self.db.in_transaction:
+            raise RuntimeError("啟動跨格狀態須在交易內保存")
+        if data:
+            if data.get("review") or data.get("wait") or data.get("used") or data.get("pending_deals"):
+                self.require_schema(8)
+            self.db.execute("INSERT OR REPLACE INTO startup_guards VALUES(?,?)", (sid, encode(data)))
+        else:
+            self.db.execute("DELETE FROM startup_guards WHERE strategy_id=?", (sid,))
+
     def append_position_adjustment(self, sid, data, posted_at, *, reduction=False):
         if not self.db.in_transaction:
             raise RuntimeError("部位調整須與帳本一併寫入")
         # A v6 reader ignores quantity-only reductions. Never let a subsequent
         # detailed posting remove the downgrade guard.
-        required = 7 if reduction else 6
-        current = self.db.execute("PRAGMA user_version").fetchone()[0]
-        if current < required:
-            self.db.execute(f"PRAGMA user_version={required}")
-            self.db.executemany("INSERT OR IGNORE INTO schema_migrations VALUES(?,?)",
-                                [(v, posted_at) for v in range(current + 1, required + 1)])
+        self.require_schema(7 if reduction else 6)
         self.db.execute("INSERT INTO ledger_entries(strategy_id,kind,data,time) VALUES(?,?,?,?)",
                         (sid, "inventory_reduction" if reduction else "position_adjustment", encode(data), posted_at))
         self._manual_originals = None
@@ -386,6 +430,8 @@ class Store:
     def add_strategy(self, params: StrategyInput, owner: str, import_key=None):
         sid = uuid.uuid4().hex
         with self.transaction():
+            if params.startup_policy != "continue" or params.startup_max_levels != 1:
+                self.require_schema(8)
             self.db.execute(
                 "INSERT INTO strategies(id,owner,mode,params,anchor,reconciled,created_at,import_key) "
                 "VALUES(?,?,?,?,?,?,?,?)",
@@ -453,6 +499,26 @@ class Store:
         key = f"{strategy['owner']}:{params.mode}:{sid}:{strategy['revision']}:{strategy['run_id']}:{strategy['cycle']}"
         now = utcnow().isoformat()
         with self.transaction():
+            gate = self.startup_guard(sid)
+            if gate:
+                if gate.get("pending_deals"):
+                    raise ValueError("原委託成交回報尚未確認，請稍後重新對帳")
+                if gate.get("review") or gate.get("wait") == side:
+                    raise ValueError("啟動跨格條件未解除，這一格尚不能送單")
+                if params.startup_policy == "limit" and (gate.get("first") or gate.get("side") == side):
+                    used = gate.get("used", 0) + 1
+                    if used > params.startup_max_levels:
+                        raise ValueError("已達啟動補格上限")
+                    # Reserve in the same transaction as the intent, before any SDK call.
+                    gate.update(side=side, used=used, reserved=oid)
+                    if used == params.startup_max_levels:
+                        gate["wait"] = side
+                elif gate.get("first"):
+                    # Keep the original consent until dispatch is actually possible.
+                    gate["reserved"] = oid
+                else:
+                    gate = {}
+                self.save_guard(sid, gate)
             self.db.execute(
                 "INSERT INTO order_intents VALUES(?,?,?,?,?,?,?)",
                 (oid, sid, "create", None, key, "prepared", now),
@@ -518,8 +584,40 @@ class Store:
                 }
         return evidence
 
+    def _settle_startup(self, sid, oid, *, dispatched, filled=0, complete=False):
+        """Resolve only this intent's reservation, inside the order transaction."""
+        gate = self.startup_guard(sid)
+        if gate.get("reserved") != oid:
+            return
+        gate.pop("reserved")
+        if dispatched:
+            gate.pop("first", None)
+            gate.pop("expected", None)
+        if "used" in gate:
+            # A late fill for an earlier order can impose a separate wait while
+            # this order is in flight. Returning this slot must not lift that wait.
+            late_wait = gate.pop("late_wait", False)
+            if not filled:
+                if not late_wait:
+                    gate.pop("wait", None)
+                gate["used"] -= 1
+                if dispatched:
+                    gate.setdefault("released", []).append(oid)
+                elif not gate["used"] and not gate.get("released"):
+                    gate.pop("side", None)
+                    gate.pop("used")
+            elif not complete:
+                gate["wait"] = gate["side"]
+        self.save_guard(sid, gate)
+
     def not_sent(self, intent_id, *, advance_cycle=False):
         with self.transaction():
+            row = self.db.execute(
+                "SELECT strategy_id FROM orders WHERE id=? AND status IN ('prepared','awaiting_report') AND filled=0",
+                (intent_id,),
+            ).fetchone()
+            if row:
+                self._settle_startup(row[0], intent_id, dispatched=False)
             if advance_cycle:
                 # Only a confirmed pre-call cancellation can consume the unused key.
                 # A later observation gets a new key, never a replay of this intent.
@@ -543,6 +641,13 @@ class Store:
         with self.transaction():
             self.db.execute("UPDATE order_intents SET outcome='returned' WHERE id=?", (oid,))
             self.db.execute("UPDATE orders SET broker_org=?,broker_id=? WHERE id=?", (org, broker_id, oid))
+            # Uncapped startup checks end on a confirmed dispatch. Limited orders
+            # retain their reservation until a terminal fill report arrives.
+            self.db.execute(
+                "DELETE FROM startup_guards WHERE strategy_id=(SELECT strategy_id FROM orders WHERE id=?) "
+                "AND json_extract(data,'$.reserved')=? AND json_extract(data,'$.used') IS NULL",
+                (oid, oid),
+            )
 
     def bind_identity(self, oid, org, broker_id=""):
         """Persist proven identifiers even if fill time still needs reconciliation."""
@@ -590,6 +695,8 @@ class Store:
             raise ValueError("券商委託識別變更，需對帳")
         qty = int(cumulative)
         value = decimal(cumulative_value)
+        if order["mode"] == "live" and qty < self.required_fill(order):
+            raise ValueError("成交累計尚未達到已收到的成交股數，請稍後重新對帳")
         if qty < order["filled"] or qty > order["quantity"] or value < decimal(order["filled_value"]):
             raise ValueError("成交累計倒退或超量，需對帳")
         if qty == order["filled"] and value != decimal(order["filled_value"]):
@@ -603,6 +710,13 @@ class Store:
         delta = qty - order["filled"]
         quality = "source" if trade_time else "received"
         if delta:
+            if order["mode"] == "live":
+                # The broker adapters validate each execution. A revised
+                # cumulative value must also be valid for just the new shares.
+                added = value - decimal(order["filled_value"])
+                cap = decimal(order["price"]) * delta
+                if (order["side"] == "buy" and added > cap) or (order["side"] == "sell" and added < cap):
+                    raise ValueError("新增成交金額與委託限價不符，請查單並重新對帳")
             received, clock = self.ledger_time(order["mode"])
             when = datetime.fromisoformat(trade_time or received)
             if when.tzinfo is None or value <= decimal(order["filled_value"]):
@@ -655,6 +769,8 @@ class Store:
                 ),
             )
             if terminal_changed:
+                self._settle_startup(order["strategy_id"], oid, dispatched=True, filled=qty,
+                                     complete=status == "filled")
                 self.db.execute(
                     "UPDATE order_intents SET outcome='resolved' WHERE id=? OR parent_id=?", (oid, oid)
                 )
@@ -670,6 +786,30 @@ class Store:
                     )
             if delta or terminal_changed:
                 self.event("order_report", f"{order['symbol']} {status}：累計 {qty} 股", order["strategy_id"])
+            if delta:
+                gate = self.startup_guard(order["strategy_id"])
+                changed = False
+                if oid in gate.get("pending_deals", ()):
+                    gate["pending_deals"].remove(oid)
+                    gate.get("pending_minimum", {}).pop(oid, None)
+                    if not gate.get("pending_minimum"):
+                        gate.pop("pending_minimum", None)
+                    if not gate["pending_deals"]:
+                        gate.pop("pending_deals")
+                    changed = True
+                # Only a zero-fill release in the still-current segment can be
+                # charged back. Later cumulative reports cannot charge it again.
+                if oid in gate.get("released", ()):
+                    gate["released"].remove(oid)
+                    if not gate["released"]:
+                        gate.pop("released")
+                    gate["used"] += 1
+                    gate["wait"] = order["side"]
+                    if gate.get("reserved"):
+                        gate["late_wait"] = True
+                    changed = True
+                if changed:
+                    self.save_guard(order["strategy_id"], gate)
             if delta and order["status"] in TERMINAL:
                 self.db.execute(
                     "UPDATE strategies SET status='paused',reconciled=0,reason='終態後收到新增成交，請重新對帳' WHERE id=?",
@@ -719,6 +859,76 @@ class Store:
             )
             self.event("opening_cost", "已追加期初成本核對／更正，歷史損益將重算", sid)
 
+    @property
+    def backup_record(self):
+        return self.path.parent / "backups" / (self.path.name + ".verified.json")
+
+    def _backup_present(self, item):
+        # This is a display hint. A restore always validates the actual database.
+        try:
+            info = (self.backup_record.parent / item["file"]).lstat()
+            return (S_ISREG(info.st_mode) and info.st_mtime_ns == item["mtime"]
+                    and info.st_size == item["size"])
+        except (KeyError, OSError):
+            return False
+
+    def _load_backups(self):
+        # Only report completed checks from this ledger. An interrupted copy can also
+        # leave a .sqlite3 file, so never infer success from a directory timestamp.
+        try:
+            entries = json.loads(self.backup_record.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(entries, dict):
+            return {}
+        found = {}
+        for key in ("latest", "compatible"):
+            try:
+                item = entries[key]
+                name, version = item["file"], item["version"]
+                if not re.fullmatch(r"trading-\d{8}T\d{6}-[0-9a-f]{6}\.sqlite3", name):
+                    continue
+                if type(version) is not int or not 1 <= version <= (7 if key == "compatible" else SCHEMA_VERSION):
+                    continue
+                stamp = datetime.fromisoformat(item["verified_at"])
+                if stamp.tzinfo and self._backup_present(item):
+                    found[key] = {"file": name, "version": version, "verified_at": stamp.isoformat(),
+                                  "mtime": item["mtime"], "size": item["size"]}
+            except (KeyError, TypeError, ValueError, OSError):
+                continue
+        return found
+
+    def ledger_status(self):
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        result = {"version": version, "remind": self._upgrade_reminder and version < 8}
+        for key, item in self._verified_backups.items():
+            if key != "latest" and version < 8:
+                continue
+            if self._backup_present(item):
+                result[key] = {k: item[k] for k in ("file", "version", "verified_at")}
+                if not item.get("recorded", True):
+                    result[key]["session_only"] = True
+            elif version < 8:
+                result["remind"] = True
+        return result
+
+    def _remember_backup(self, path, version):
+        # This display hint must not change a handoff witness or turn a completed
+        # SQLite backup into a failed or retried operation.
+        self._upgrade_reminder = False
+        info = {"file": path.name, "version": version, "verified_at": utcnow().isoformat()}
+        self._verified_backups["latest"] = info
+        if version <= 7:
+            self._verified_backups["compatible"] = info
+        try:
+            stat = path.stat()
+            info.update(mtime=stat.st_mtime_ns, size=stat.st_size)
+            tmp = path.with_suffix(".verified.tmp")
+            tmp.write_text(encode(self._verified_backups), encoding="utf-8")
+            tmp.replace(self.backup_record)
+        except OSError:
+            info["recorded"] = False
+
     def backup(self, directory: Path):
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"trading-{utcnow():%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:6]}.sqlite3"
@@ -730,8 +940,11 @@ class Store:
                 or target.execute("PRAGMA foreign_key_check").fetchall()
             ):
                 raise ValueError("備份完整性檢查失敗")
+            version = target.execute("PRAGMA user_version").fetchone()[0]
         finally:
             target.close()
+        if directory == self.backup_record.parent:
+            self._remember_backup(path, version)
         return path.name
 
     def close(self):

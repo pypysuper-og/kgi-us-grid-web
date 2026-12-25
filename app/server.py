@@ -17,6 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .service import Service
 from .endpoint import publish_endpoint
+from .agent_desk import AgentDesk
+from .agent_tools import ConfigChange, Decision, Refused, ReviewNotice
+from .grid_lab import Completion, LAB_POLICY, LOGIN_MESSAGE, lab_document
+from .lab_history import HistoryError, HistoryQuery, Save, StudyKey
+from .lab_data import DailyRequest, DailyError
+from .lab_grid import GridChoice, grid_draft, merge_note, research_grids
+from .lab_startup import Scenario, attach_startup, scenario
 
 STATIC = Path(__file__).parent / "static"
 
@@ -47,6 +54,7 @@ ACTIONS = {
     "grid_layout",
     "market_watch",
     "preview",
+    "start_preview",
     "create",
     "edit",
     "archive",
@@ -132,6 +140,9 @@ class Command(BaseModel):
 def create_app(path=None, service_factory=Service):
     directory = Path(path) if path else runtime_path()
     service = service_factory(directory / "trading.sqlite3")
+    agent = AgentDesk(service, runtime_identity(directory), directory)
+    if isinstance(service, Service):
+        service.agent = agent
     guard = RuntimeLock(directory / "instance.lock")
     token = secrets.token_urlsafe(32)
     instance = uuid.uuid4().hex
@@ -151,6 +162,7 @@ def create_app(path=None, service_factory=Service):
             yield
         finally:
             try:
+                agent.close()
                 service.close()
             finally:
                 # A blocked actor must retain custody of its DB lock until process exit.
@@ -200,13 +212,26 @@ def create_app(path=None, service_factory=Service):
             body = await request.body()
             if len(body) > 1_000_000:
                 return JSONResponse({"detail": "請求過大"}, status_code=413)
+        path = request.url.path
+        lab_request = path == "/lab" or path.startswith(("/api/lab/", "/static/lab/"))
+        if lab_request:
+            generation = agent.lab.generation()
+            if generation is None or request.headers.get("x-lab-generation", str(generation)) != str(generation):
+                return JSONResponse({"code": "LOGIN_REQUIRED", "detail": LOGIN_MESSAGE}, status_code=401,
+                                    headers={"Cache-Control": "no-store"})
+            request.state.lab_generation = generation
         response = await call_next(request)
+        if lab_request and agent.lab.generation() != generation:
+            return JSONResponse({"code": "LOGIN_REQUIRED", "detail": LOGIN_MESSAGE}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
         )
+        if request.url.path in {"/lab", "/static/lab/index.html"}:
+            response.headers["Content-Security-Policy"] = LAB_POLICY
         if request.url.path == "/static/showcase.html":
             response.headers["Content-Security-Policy"] = (
                 "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -217,6 +242,17 @@ def create_app(path=None, service_factory=Service):
     @app.get("/")
     def home():
         return FileResponse(STATIC / "index.html")
+
+    @app.get("/lab")
+    @app.get("/static/lab/index.html", include_in_schema=False)
+    def lab(request: Request):
+        document = lab_document().replace("/*GENERATION*/", str(request.state.lab_generation))
+        return Response(document, media_type="text/html")
+
+    @app.get("/api/lab/ready")
+    def lab_ready():
+        # A locked window checks for a new sign-in without reading that account's data.
+        return Response(status_code=204)
 
     @app.get("/static/showcase.html")
     def showcase():
@@ -231,7 +267,7 @@ def create_app(path=None, service_factory=Service):
     @app.get("/api/session")
     def session():
         return {
-            "token": token, "instance": instance, "version": "0.1.21",
+            "token": token, "instance": instance, "version": "0.1.22",
             "force_shutdown_supported": app.state.force_shutdown_callback is not None,
         }
 
@@ -242,7 +278,7 @@ def create_app(path=None, service_factory=Service):
             "product": "kgi-us-grid-web",
             "protocol": 1,
             "instance": instance,
-            "version": "0.1.21",
+            "version": "0.1.22",
             "pid": os.getpid(),
             "runtime_id": runtime_identity(directory),
             "ready": service.thread.is_alive() and not service.stop_event.is_set() and service.error is None,
@@ -252,7 +288,151 @@ def create_app(path=None, service_factory=Service):
 
     @app.get("/api/state")
     def state():
-        return service.get_state()
+        return {**service.get_state(), "agent": agent.view()}
+
+    def workbench_only(request):
+        if (request.headers.get("origin") != "http://" + request.headers.get("host", "")
+                or request.headers.get("sec-fetch-site") != "same-origin"):
+            raise HTTPException(403, "請在工作台操作 AI 權限")
+
+    @app.post("/api/lab/daily")
+    def lab_daily(request: Request, query: DailyRequest):
+        workbench_only(request)
+        try:
+            return service.lab_feed.read(query.symbol)
+        except DailyError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except Exception:
+            raise HTTPException(409, "SuperPy 日線無法取得，請核對行情連線與資料權限。") from None
+
+    @app.exception_handler(HistoryError)
+    async def history_error(request: Request, exc: HistoryError):
+        return JSONResponse({"detail": str(exc)}, status_code=409)
+
+    @app.post("/api/lab/grids")
+    def lab_grids(request: Request):
+        workbench_only(request)
+        return {"grids": research_grids(service.get_state())}
+
+    @app.post("/api/lab/startup")
+    def lab_startup(request: Request, data: Scenario):
+        workbench_only(request)
+        try:
+            return scenario(service.get_state(), data)
+        except (ValueError, ArithmeticError) as exc:
+            message = str(exc) if type(exc) is ValueError else "請檢查試算價格、間距與庫存範圍"
+            raise HistoryError(message) from None
+
+    @app.post("/api/lab/save")
+    def lab_save(request: Request, study: Save):
+        workbench_only(request)
+        agent.lab.store.save(study.research_id, "manual", study.result)
+        return {"saved": True, "research_id": study.research_id, "expiry": study.result["now"].get("expiry"),
+                "merge_note": merge_note(study.result)}
+
+    @app.post("/api/lab/history")
+    def lab_history(request: Request, query: HistoryQuery):
+        workbench_only(request)
+        return agent.lab.store.browse(query)
+
+    @app.post("/api/lab/study")
+    def lab_study(request: Request, query: StudyKey):
+        workbench_only(request)
+        found = agent.lab.load_study(query.research_id)
+        if not found:
+            raise HTTPException(404, "找不到這份研究。")
+        return {**found, "merge_note": merge_note(found["result"])}
+
+    @app.post("/api/lab/grid")
+    def lab_grid(request: Request, choice: GridChoice):
+        workbench_only(request)
+        study = agent.lab.load_study(choice.research_id)
+        if not study:
+            raise HistoryError("找不到這份研究，請確認已存入研究紀錄。")
+        draft = grid_draft(study["result"], choice.candidate)
+        if choice.action != "send":
+            attach_startup(draft, service.get_state())
+        if choice.action == "send":
+            if "review" in draft and not draft["review"]["draft_operation"]:
+                raise HistoryError("這組研究僅供對照，請核對候選與接管設定。")
+            agent.lab.offer_grid(request.state.lab_generation, draft)
+            if app.state.activate_callback:
+                try:
+                    app.state.activate_callback()
+                except (OSError, ValueError):
+                    pass  # The workbench can still receive the draft when it regains focus.
+        return draft
+
+    @app.post("/api/lab/grid/{key}")
+    def lab_grid_take(request: Request, key: str):
+        workbench_only(request)
+        return agent.lab.take_grid(key)
+
+    @app.post("/api/lab/notice")
+    def lab_notice(request: Request):
+        workbench_only(request)
+        return agent.lab.current_notice()
+
+    @app.post("/api/lab/seen")
+    def lab_seen(request: Request, query: StudyKey):
+        workbench_only(request)
+        with agent.lock:
+            if agent.lab.notice and agent.lab.notice["id"] == query.research_id:
+                agent.lab.notice = None
+        return {"seen": True}
+
+    @app.post("/api/lab/claim")
+    def lab_claim(request: Request, query: StudyKey):
+        workbench_only(request)
+        try:
+            return agent.lab.claim(query.research_id)
+        except Refused as exc:
+            raise HTTPException(409, exc.body["message"]) from None
+
+    @app.post("/api/lab/complete")
+    def lab_complete(request: Request, report: Completion):
+        workbench_only(request)
+        try:
+            return agent.lab.complete(report)
+        except Refused as exc:
+            raise HTTPException(409, exc.body["message"]) from None
+
+    @app.post("/api/agent/view")
+    def agent_view(request: Request):
+        workbench_only(request)
+        return agent.view(True)
+
+    @app.post("/api/agent/config")
+    def configure_agent(request: Request, change: ConfigChange):
+        workbench_only(request)
+        try:
+            return agent.configure(change)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        except Exception:
+            raise HTTPException(503, "MCP 未就緒，請確認本機工具可用後再重試。") from None
+
+    @app.post("/api/agent/notice")
+    def review_notice(request: Request, notice: ReviewNotice):
+        workbench_only(request)
+        return agent.notice(notice)
+
+    @app.post("/api/agent/{action}")
+    def decide_agent(request: Request, action: str, decision: Decision):
+        workbench_only(request)
+        if action == "defer-live":
+            return agent.defer_live(decision)
+        if action == "live-result":
+            try:
+                return agent.live_result(decision)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from None
+        if action not in ("review", "check-live", "confirm-live"):
+            raise HTTPException(404, "未知操作")
+        try:
+            return agent.decide(decision, final=action == "confirm-live", check=action == "check-live")
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     @app.post("/api/desktop/activate")
     def activate_desktop():

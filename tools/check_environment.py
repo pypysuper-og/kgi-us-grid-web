@@ -65,7 +65,7 @@ def check(verify=False):
             raise ValueError("receipt_invalid")
         if receipt["fingerprint"] != fingerprint() or receipt["packages"] != packages():
             raise ValueError("environment_changed")
-    if metadata.version("kgisuperpy") != "2.1.2":
+    if metadata.version("kgisuperpy") != "2.1.5":
         raise ValueError("broker_version")
     if metadata.version("pywebview") != "6.2.1":
         raise ValueError("desktop_version")

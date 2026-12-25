@@ -12,7 +12,7 @@ import uuid
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from .brokers.superpy import shares, source_time
-from .inventory_handoff import checked_holdings, checked_live_inventory, checked_order_reports
+from .inventory_handoff import check_fill_links, checked_holdings, checked_live_inventory, checked_order_reports
 from .models import ET, TERMINAL, decimal, utcnow
 from .recovery import digest, side
 from .storage import encode
@@ -242,8 +242,9 @@ class PositionAdjustment:
         missing = assigned - held
         current = view["before"]["quantity"]
         reason = ""
-        if not view["position_listed"]:
-            reason = "券商未列出這檔股票，無法確認持股為零。請先核對庫存。"
+        if not view["position_listed"] and not view.get("flat_review"):
+            reason = ("券商未列出這檔股票，其他策略仍有分配，請先核對所有同商品部位。"
+                      if assigned > current else "券商未列出這檔股票，本策略沒有可調減的股數。")
         elif missing == 0:
             reason = "策略分配與券商持股一致，無需調整。"
         elif missing < 0:
@@ -262,19 +263,37 @@ class PositionAdjustment:
             if (after["quantity"] != current - missing or after["realized"] != view["before"]["realized"]
                     or after["quantity"] and after["cost"] != expected):
                 raise ValueError("部位與預期不符，請重新核對持股")
-            view.update(can_apply=True, reduction=missing, after=after, allocated_after=held, unallocated=0)
+            view.update(can_apply=view["position_listed"], reduction=missing, after=after,
+                        allocated_after=held, unallocated=0)
+            if not view["position_listed"]:
+                view.update(blocker="券商未列出持股。請本人在工作台的「部位調整」核對賣單及零庫存後確認歸零。",
+                            expires_seconds=None)
         return view, {"local": digest(local), "held": held, "listed": view["position_listed"],
                       "projection": digest(view["after"])}
 
-    def inspect(self, sid, trades, operation_id, *, align=False, confirm=False):
+    def inspect(self, sid, trades, operation_id, *, align=False, confirm=False, flat=False):
         c = self.core
         local = self.local(sid)
+        proof = None
         if align:
-            # Only the final check needs order evidence. Read the position last
-            # so slow order queries cannot leave us applying an earlier balance.
+            # A listed balance retains the cheap position-only preview. For an omitted
+            # symbol bind both full report sets, then read the balance last at commit.
             if confirm:
-                reports, _ = checked_order_reports(c, local["symbol"], local["orders"])
+                snapshot = c.recovery.report_snapshot({local["symbol"]}, full=True) if flat else None
+                reports, snapshot = checked_order_reports(c, local["symbol"], local["orders"], snapshot=snapshot)
             held, listed = checked_holdings(c, local["symbol"])
+            if not listed and local["allocated"] == local["before"]["quantity"] > 0 and (not confirm or flat):
+                if not confirm:
+                    snapshot = c.recovery.report_snapshot({local["symbol"]}, full=True)
+                    reports, _ = checked_order_reports(c, local["symbol"], local["orders"], snapshot=snapshot)
+                check_fill_links(reports, snapshot, require_time=False)
+                candidates = external_candidates(reports, snapshot, local, c.broker.report_timezone)
+                sales = [x for x in candidates if x["side"] == "sell"]
+                proof = {"sold": sum(x["quantity"] for x in sales),
+                         "bought": sum(x["quantity"] for x in candidates if x["side"] == "buy"),
+                         "sales": len(sales), "all_filled": bool(sales) and all(
+                             r["status"] == "filled" for r in reports
+                             if r["side"] == "sell" and any(x["reference"] == r["id"] for x in sales))}
         else:
             held, reports, snapshot = checked_live_inventory(c, local["symbol"], local["orders"])
             listed = snapshot["position_listed"]
@@ -300,7 +319,12 @@ class PositionAdjustment:
                 })
                 view["prior_sale_numbers"] = sorted({digest(r["id"]) for r in observed if r["id"]}
                                                     - set(local["prior_sale_numbers"]))
-            return self.reduction(view, local, operation_id)
+            if proof:
+                view["flat_review"] = proof
+            result, witness = self.reduction(view, local, operation_id)
+            if proof:
+                witness["reports"] = digest([reports, snapshot])
+            return result, witness
         if trades is None:
             view["external"] = external_candidates(reports, snapshot, local, c.broker.report_timezone)
             return view, None
@@ -322,7 +346,9 @@ class PositionAdjustment:
         return view, witness
 
     def command(self, strategy_id, trades=None, confirm=False, operation_id=None, version=None,
-                acknowledge_unallocated=False, *, align=False):
+                acknowledge_unallocated=False, *, align=False, acknowledge_flat=False):
+        if type(acknowledge_flat) is not bool or (acknowledge_flat and not (align and confirm)):
+            raise ValueError("只有本人確認未列持股的清倉預覽時可確認歸零")
         if type(align) is not bool or (align and (trades is not None or acknowledge_unallocated)):
             raise ValueError("只調減股數時不可同時補登成交")
         if type(confirm) is not bool or type(acknowledge_unallocated) is not bool:
@@ -342,34 +368,42 @@ class PositionAdjustment:
         if confirm:
             if receipt:
                 if (receipt["strategy_id"] != strategy_id or receipt.get("align", False) != align
+                        or receipt.get("owner_confirmed_flat", False) != acknowledge_flat
                         or receipt.get("trades") != trades or receipt["version"] != version):
                     raise ValueError("調整識別與原補登內容不符")
                 return {**receipt, "already_applied": True}
             plan = self.plan
             if (not plan or operation_id != plan["operation_id"] or version != plan["version"]
                     or align != plan["align"] or trades != plan["trades"] or strategy_id != plan["strategy_id"]
-                    or time.monotonic() > plan["expires"]):
+                    or (plan["expires"] is not None and time.monotonic() > plan["expires"])):
                 raise ValueError("調整預覽已過期或內容變更，請重新查核")
+            if acknowledge_flat != plan["flat"]:
+                raise ValueError("請本人另外核對已全部賣出、券商持股為零，並確認本次歸零")
         else:
             operation_id = uuid.uuid4().hex
         c.recovery.take_over([strategy_id], "position_adjustment")
-        view, witness = self.inspect(strategy_id, trades, operation_id, align=align, confirm=confirm)
+        view, witness = self.inspect(strategy_id, trades, operation_id, align=align, confirm=confirm,
+                                     flat=acknowledge_flat)
         if trades is None and not align:
             return view
         if not confirm:
             view["version"] = digest([operation_id, strategy_id, align, trades, witness])
             self.plan = {"operation_id": operation_id, "version": view["version"], "strategy_id": strategy_id,
-                         "align": align, "trades": deepcopy(trades), "witness": witness, "expires": time.monotonic() + 180}
+                         "align": align, "trades": deepcopy(trades), "witness": witness,
+                         "flat": bool(view.get("flat_review")),
+                         "expires": None if view.get("flat_review") else time.monotonic() + 180}
             return view
-        if time.monotonic() > plan["expires"] or witness != plan["witness"]:
+        if (plan["expires"] is not None and time.monotonic() > plan["expires"]) or witness != plan["witness"]:
             raise ValueError("部位、帳戶、成交或券商資料已變更或預覽已過期，請重新查核")
-        if not view["can_apply"]:
+        if not view["can_apply"] and not (acknowledge_flat and view.get("flat_review")
+                                          and view["allocated_after"] == view["after"]["quantity"] == 0):
             raise ValueError(view["blocker"])
         if view["unallocated"] and not acknowledge_unallocated:
             raise ValueError("調整後仍有未分配持股，請另外核對並確認股數")
-        if not view["position_listed"] and not acknowledge_unallocated:
+        if not view["position_listed"] and not (acknowledge_unallocated or acknowledge_flat):
             raise ValueError("庫存報表未列出此商品，請另行確認已全部賣出且券商持股為零")
         c.audit.require_writable()
+        c.before_agent_commit()
         now, clock = c.store.ledger_time("live")
         if align:
             # Keep just enough to recover a lost response. A quantity change
@@ -377,16 +411,22 @@ class PositionAdjustment:
             receipt = {"strategy_id": strategy_id, "align": True, "applied": True,
                        "version": version, "operation_id": operation_id,
                        "after": {"quantity": view["after"]["quantity"]}}
+            if acknowledge_flat:
+                receipt.update(owner_confirmed_flat=True, position_listed=False)
         else:
             receipt = {**view, "version": version, "applied": True, "completed_at": now,
                        "acknowledge_unallocated": acknowledge_unallocated}
-        with c.broker.connection_lock, c.store.transaction():
+        with c.broker.connection_lock, c.startup.settlement(f"live:{c.owner}", view["symbol"]):
             local = self.local(strategy_id)
             if digest(local) != witness["local"]:
                 raise ValueError("寫入前本地部位已變更，請重新查核")
             data = {"operation_id": operation_id, "owner": local["owner"], "receipt": receipt, **clock}
             if align:
                 data["quantity"] = view["reduction"]
+                if acknowledge_flat:
+                    data.update(owner_confirmed_flat=True, broker_evidence=witness["reports"])
+                    c.store.event("inventory_reduction", f"庫存未列，經本人確認已賣清，僅調減 {view['reduction']} 股至 0 股。未送單",
+                                  strategy_id)
                 if view["prior_sales"]:
                     data["prior_sales"] = view["prior_sales"]
                 if view["prior_sale_refs"]:

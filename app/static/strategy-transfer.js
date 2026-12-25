@@ -65,7 +65,7 @@ window.addEventListener("pagehide",()=>{if(transferObjectUrl)URL.revokeObjectURL
 function transferParamsNode(p){
  if(!p)return "—";const box=el("div"),details=el("details"),summary=el("summary","完整參數");
  box.append(el("span",`USD ${p.lower_price}–${p.upper_price} · 每筆 ${p.quantity} 股 · ${inventoryLimitLabel(p.max_inventory)}`));
- details.append(summary,table(["項目","設定"],[["起始價／格距",`${p.start_price} / ${p.gap}${p.gap_unit==="percent"?"%（起始價）":" USD"}`],["方向",{both:"雙邊買賣",buy:"單邊買",sell:"單邊賣"}[p.direction]],["結算／停止日期",`${settlementLabel(p.currency)} / ${p.end_date}`],["單筆／每日買入限制",`${limitLabel(p.max_order_value)} / ${limitLabel(p.daily_buy_limit)}`],["行情有效期",`${p.quote_max_age} 秒`],["低於下界",p.pause_buys_below_lower?"不新增買單":"依委託限價界線"]]));box.append(details);return box;
+ details.append(summary,table(["項目","設定"],[["起始價／格距",`${p.start_price} / ${p.gap}${p.gap_unit==="percent"?"%（起始價）":" USD"}`],["方向",{both:"雙邊買賣",buy:"單邊買",sell:"單邊賣"}[p.direction]],["結算／停止日期",`${settlementLabel(p.currency)} / ${p.end_date}`],["單筆／每日買入限制",`${limitLabel(p.max_order_value)} / ${limitLabel(p.daily_buy_limit)}`],["行情有效期",`${p.quote_max_age} 秒`],["啟動跨格",StartupView.setting(p)],["低於下界",p.pause_buys_below_lower?"不新增買單":"依委託限價界線"]]));box.append(details);return box;
 }
 function renderTransferImports(preselect){
  transferImportList.replaceChildren(table(["匯入","策略／商品","模式","參數預覽","檢查結果"],transferPreview.rows.map(r=>{

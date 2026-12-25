@@ -33,6 +33,10 @@ FILES = (
     "tools/Get-GridAuthenticode.ps1",
     "app/static/workbench-logo.svg",
     "app/static/workbench.ico",
+    "app/static/lab/AAPL.csv",
+    "app/static/lab/bull.webp",
+    "app/static/lab/noto-tc.woff2",
+    "app/static/lab/OFL.txt",
     "build_release.py",
     "tools/build_tauri.py",
     "desktop/Cargo.toml",
@@ -92,6 +96,14 @@ def validate(data):
             ".sqlite3",
         }:
             raise ValueError("Private or generated file in release: " + name)
+        if name == "app/static/lab/bull.webp":
+            if content[:4] != b"RIFF" or content[8:12] != b"WEBP":
+                raise ValueError("Grid Lab cover must be WebP")
+            continue
+        if name == "app/static/lab/noto-tc.woff2":
+            if not content.startswith(b"wOF2"):
+                raise ValueError("Grid Lab font must be WOFF2")
+            continue
         if name == "assets/hero.png":
             if not content.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("Hero must be a PNG image")
@@ -148,7 +160,7 @@ def build(destination=None):
                 "source_modified": modified,
                 "content_fingerprint": content_fingerprint,
                 "type": "source",
-                "sdk": "2.1.2",
+                "sdk": "2.1.5",
                 "python": "3.12-x64",
             },
             ensure_ascii=False,

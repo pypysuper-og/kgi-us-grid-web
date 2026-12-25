@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,7 +81,12 @@ def write_distribution(data, track):
     """One source payload, two delivery tracks; never replace an edited checkout."""
     data = dict(data)
     fingerprint = hashlib.sha256(b"".join(k.encode() + v for k, v in sorted(data.items()))).hexdigest()
-    release = {"name": "kgi-us-grid-web", "edition": "tauri-desktop", "type": track,
+    project = tomllib.loads(data["pyproject.toml"].decode("utf-8"))["project"]
+    version = project["version"]
+    if (tomllib.loads(data["desktop/Cargo.toml"].decode("utf-8"))["package"]["version"] != version
+            or json.loads(data["desktop/tauri.conf.json"])["version"] != version):
+        raise ValueError("Desktop and workbench versions differ")
+    release = {"name": project["name"], "version": version, "edition": "tauri-desktop", "type": track,
                "published": False, "content_fingerprint": fingerprint}
     data["RELEASE.json"] = (json.dumps(release, indent=2) + "\n").encode()
     manifest = {"candidate": "Tauri with automatic loopback port", "distribution": track, "published": False,

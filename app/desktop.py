@@ -2,10 +2,13 @@
 
 from pathlib import Path
 import json
+import os
 import sqlite3
 import sys
 import threading
 import uuid
+
+from . import taskbar
 
 
 class DesktopAPI:
@@ -73,8 +76,18 @@ class DesktopHost:
             ctypes.windll.user32.SetForegroundWindow(int(self.window.native.Handle.ToInt64()))
         return {"activated": True}
 
+    def notify_review(self):
+        if not self.loaded.is_set() or self.allow_close or not self.window:
+            return "unavailable"
+        return taskbar.notify(os.getpid(), int(self.window.native.Handle.ToInt64()))
+
+    def bind_review_attention(self):
+        if getattr(self.service, "agent", None):
+            self.service.agent.attention = self.notify_review
+
     def on_loaded(self):
         self.loaded.set()
+        self.bind_review_attention()
         self.app.state.desktop_ready = True
         self.service.audit.emit("desktop_ready", renderer="edgechromium")
         self.window.run_js("window.__GRID_DESKTOP__=true")

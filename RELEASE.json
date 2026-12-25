@@ -1,9 +1,9 @@
 {
   "name": "kgi-us-grid-web",
-  "version": "0.1.21",
-  "content_fingerprint": "15371848b756e027fdc36ec0b571fe1bc7e9b679272fecbe75f8fc26e7bf999b",
+  "version": "0.1.22",
+  "content_fingerprint": "82b3d957f4adb8893884d80a2537812f5ceb3a6307ded5caf0377c1ead47b873",
   "type": "source",
-  "sdk": "2.1.2",
+  "sdk": "2.1.5",
   "python": "3.12-x64",
   "desktop": "Tauri/WebView2"
 }

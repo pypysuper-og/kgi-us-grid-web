@@ -14,6 +14,36 @@ moreIcon.setAttribute("aria-hidden","true");moreArrow.setAttribute("aria-hidden"
 moreMenu.append(moreToggle);const moreBody=el("div",undefined,"more-actions");moreBody.id="more-actions-panel";
 for(const node of [$("quote-open"),$("backup"),$("import-open"),$("layout-open"),$("live-open")]){const help=node.nextElementSibling?.matches(".help-trigger")?node.nextElementSibling:null,row=el("div",undefined,"more-action-row");row.append(node);if(help)row.append(help);moreBody.append(row);}
 moreMenu.append(moreBody);$("new-strategy").before(moreMenu);
+const backupSummary=el("div");
+backupSummary.id="backup-summary";backupSummary.hidden=true;
+$("backup").closest(".more-action-row").after(backupSummary);
+const backupBanner=el("aside"),backupNotice=el("span");
+backupBanner.id="backup-banner";backupBanner.hidden=true;
+let backupDismissed=false,backupStamp="";
+backupBanner.append(backupNotice,button("先備份",()=>safe(backupLedger)),
+  button("本次略過",()=>{backupDismissed=true;backupBanner.hidden=true;},"ghost"));
+$("notice").after(backupBanner);
+
+function verifiedLabel(b){
+ return b?timeLabel(b.verified_at)+" · 第 "+b.version+" 版\n"+b.file+(b.session_only?"（本次開啟期間記錄）":""):"本版尚無驗證紀錄";
+}
+function renderBackupStatus(){
+ const ledger=state?.ledger;
+ if(!ledger){backupBanner.hidden=backupSummary.hidden=true;backupStamp="";return;}
+ const stamp=JSON.stringify(ledger);
+ if(stamp===backupStamp)return;
+ backupStamp=stamp;
+ const upgraded=ledger.version>=8;
+ backupSummary.hidden=false;
+ backupSummary.replaceChildren(el("strong","帳本第 "+ledger.version+" 版"),
+  el("span",upgraded?"v0.1.21 無法讀取，改回預設值也不會降版。":"啟用跨格保護前，先保留一份備份。"),
+  el("span","最近驗證　"+verifiedLabel(ledger.latest)));
+ if(upgraded&&ledger.compatible&&ledger.latest?.file!==ledger.compatible.file)
+  backupSummary.append(el("span","升級前備份　"+verifiedLabel(ledger.compatible)));
+ backupNotice.textContent="目前是第 "+ledger.version+" 版帳本。儲存非預設補格設定或記錄跨格保護狀態，可能升至第 8 版，舊版將無法開啟。";
+ backupBanner.hidden=backupDismissed||!ledger.remind;
+ if(moreMenu.open)alignMoreMenu();
+}
 function alignMoreMenu(){
  if(!moreMenu.open)return;moreBody.style.transform="";
  const bounds=moreBody.getBoundingClientRect(),shift=bounds.left<12?12-bounds.left:bounds.right>innerWidth-12?innerWidth-12-bounds.right:0;
@@ -29,19 +59,23 @@ const attentionDialog=el("dialog");attentionDialog.id="attention-dialog";attenti
 const attentionHead=el("div",undefined,"dialog-head"),attentionTitle=el("h2","需要您處理的項目"),attentionBody=el("div");attentionTitle.id="attention-title";attentionBody.id="attention-body";
 attentionHead.append(attentionTitle,button("×",()=>attentionDialog.close(),"close"));attentionDialog.append(attentionHead,attentionBody);document.body.append(attentionDialog);
 const attentionButton=button("查看",()=>{renderAttention();attentionDialog.showModal();},"ghost");attentionButton.id="attention-open";attentionButton.setAttribute("aria-label","查看需處理項目");$("metric-attention").closest("article").append(attentionButton);
+// Release only the initial wait. Later disabled states belong to active recovery commands.
+const waitingForStrategies=[$("monitor-all-start"),attentionButton];
+for(const control of waitingForStrategies)control.disabled=true;
 let attentionFingerprint="";
 function renderAttention(){
  const items=WorkspaceView.attentionItems(state);$("metric-attention").textContent=items.length;
  const fingerprint=JSON.stringify(items);if(fingerprint===attentionFingerprint)return;attentionFingerprint=fingerprint;attentionBody.replaceChildren();
  if(!items.length)attentionBody.append(el("p","目前沒有需要人工處理的項目。正常等待行情、休市及手動暫停會留在各策略狀態中。","help"));
  for(const item of items){const row=el("section",undefined,"attention-entry"),copy=el("div");copy.append(el("strong",item.title),el("p",item.reason));
-  const label={connection:"帳戶與連線",live:"實單設定",edit:"核對策略設定",reconcile:"核對庫存與委託",system:"查看系統異常"}[item.action];
+  const label={startup_review:"核對跨格試算",connection:"帳戶與連線",live:"實單設定",edit:"核對策略設定",reconcile:"核對庫存與委託",system:"查看系統異常"}[item.action];
   row.append(copy,button(label,()=>safe(async()=>{
    attentionDialog.close();const s=state.strategies.find(s=>s.id===item.id);
    if(item.action==="system"){showHelp("system");return;}
    if(item.action==="connection"||item.action==="reconcile"&&s?.mode!=="demo"&&(!state.owner||s.owner!==`${s.mode}:${state.owner}`)){$("login-open").click();return;}
    if(item.action==="live"){$("live-open").click();return;}
    if(item.action==="edit"){await openStrategy(s);return;}
+   if(item.action==="startup_review"&&s){await startStrategy(s);return;}
    if(s){selected=s.id;render();if(s.mode==="demo")await reconcile(s);else await openRecovery([s.id],false);}
   }),"primary"));attentionBody.append(row);
  }
@@ -50,6 +84,12 @@ function renderAttention(){
 const draftBanner=el("section",undefined,"draft-resume");draftBanner.id="draft-resume";draftBanner.hidden=true;document.querySelector(".metrics").before(draftBanner);
 let draftFingerprint="";
 function renderWorkbenchUX(){
+ if(waitingForStrategies.length){
+  for(const control of waitingForStrategies)control.disabled=false;
+  waitingForStrategies.length=0;
+ }
+ renderBackupStatus();
+ if(typeof GridAgent!=="undefined")GridAgent?.observe(state.agent);
  if(typeof renderPositionAdjustmentState==="function")renderPositionAdjustmentState();
  if(typeof renderInventoryHandoffState==="function")renderInventoryHandoffState();if(typeof renderTransferState==="function")renderTransferState();
  renderAttention();const drafts=state.drafts||[],fingerprint=JSON.stringify(drafts);
@@ -99,7 +139,7 @@ function startWorkbenchPolling(immediate=false){
  if(immediate&&!document.hidden&&!nativeHidden){refresh();pollDiagnostics();}
  if(!closed){schedule("state",refresh);schedule("diagnostics",pollDiagnostics);}
 }
-window.setWorkbenchHidden=value=>{nativeHidden=!!value;startWorkbenchPolling(!nativeHidden);};
+window.setWorkbenchHidden=value=>{nativeHidden=!!value;startWorkbenchPolling(!nativeHidden);if(typeof GridProgress!=="undefined")GridProgress?.visibility();};
 document.addEventListener("visibilitychange",()=>startWorkbenchPolling(true));
 $("login-open").addEventListener("click",()=>startWorkbenchPolling(true));
 $("login-form").addEventListener("submit",()=>startWorkbenchPolling());

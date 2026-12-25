@@ -71,6 +71,29 @@ const lowerGuard=el("label",undefined,"check"),lowerGuardInput=el("input");
 lowerGuardInput.type="checkbox";lowerGuardInput.name="pause_buys_below_lower";
 lowerGuard.append(lowerGuardInput,el("span","行情低於下界時不新增買單（回到範圍自動繼續，已送單不撤銷）"));
 priceGrid.append(lowerGuard);
+const startupLabel=el("label","啟動時已觸價"),startupSelect=el("select");
+startupSelect.name="startup_policy";startupSelect.id="startup-policy";
+for(const [value,text] of [["continue","逐格補齊"],["limit","限制啟動補格數"],["recross","等價格重新穿越"]])startupSelect.add(new Option(text,value));
+startupLabel.append(startupSelect);
+const startupCapLabel=el("label","啟動最多補幾格"),startupCap=el("input");
+Object.assign(startupCap,{name:"startup_max_levels",id:"startup-max-levels",type:"number",step:"1",min:"1",max:"1000000",value:"1"});
+startupCapLabel.append(startupCap);
+const startupNote=el("p",undefined,"help");
+startupNote.id="startup-policy-note";startupNote.style.gridColumn="1/-1";
+priceGrid.append(startupLabel,startupCapLabel,startupNote);
+startupSelect.addEventListener("change",renderEditorStep);
+const upgradeNote=el("div"),upgradeMessage=el("span");
+upgradeNote.id="editor-upgrade";upgradeNote.hidden=true;
+upgradeNote.append(upgradeMessage,button("先備份帳本",()=>safe(backupLedger,"strategy-error")));
+$("strategy-error").before(upgradeNote);
+function renderUpgradeNote(){
+ const ledger=state?.ledger;
+ upgradeNote.hidden=!ledger||ledger.version>=8||startupSelect.value==="continue"||(wizard&&wizardStep<3);
+ if(upgradeNote.hidden)return;
+ const msg="儲存後帳本將升到第 8 版，v0.1.21 無法讀取。"+
+   (ledger.latest?"最近驗證　"+verifiedLabel(ledger.latest):"建議先備份，備份不會儲存這次的編輯。");
+ if(upgradeMessage.textContent!==msg)upgradeMessage.textContent=msg;
+}
 const anchorEdit=el("section",undefined,"auto-grid"),anchorChoice=el("label",undefined,"check"),resetAnchor=el("input");
 anchorEdit.id="anchor-edit";resetAnchor.id="reset-anchor";resetAnchor.type="checkbox";
 anchorChoice.append(resetAnchor,el("span","重設基準為本次起始價（未勾選則保留目前基準）"));
@@ -99,6 +122,7 @@ async function lookupEditor(){
 }
 function renderEditorMarket(){
  if(!$("strategy-dialog").open)return;
+ renderUpgradeNote();
  const symbol=fieldInput("symbol").value.trim().toUpperCase();
  if(verifiedSymbol&&(verifiedSymbol.generation!==state.generation||!state.owner)){verifiedSymbol=null;$("symbol-status").textContent="會話已變更，請重新查核商品。";}
  const entry=state?.owner?state.market?.[symbol]:null,q=entry?.quote;
@@ -151,6 +175,10 @@ setInterval(()=>{if(editorConsumer&&$("strategy-dialog").open&&!closed)safe(()=>
 
 function openGridEditor(s=null,seed=null){
  editing=s;editorEpoch++;invalidateSymbol();wizard=false;wizardStep=0;layoutResult=null;rangeTouched=false;rangeSeeded=false;editorBusy=false;editorPreview=null;
+ // Group the decisions left to the user before the supplied research prices.
+ const choices=["quantity","currency","end_date"].map(name=>fieldInput(name).closest("label"));
+ if(seed?.fromLab)fieldInput("lower_price").closest("label").before(...choices);
+ else $("auto-grid").after(...choices);
  $("strategy-form-title").textContent=s?"編輯網格":"新增網格";
  const values=s?{...defaultParams(),...s.params,...seed?.params}:{...defaultParams(),name:"",symbol:"",mode:$("mode-filter").value==="all"?"":$("mode-filter").value,...seed?.params};
  if(s)for(const key of ["mode","symbol","initial_inventory","initial_cost"])values[key]=s.params[key];
@@ -174,6 +202,13 @@ function openGridEditor(s=null,seed=null){
  if(!s&&!seed)scheduleLayout();
 }
 function renderEditorStep(){
+ renderUpgradeNote();
+ const hideStartup=wizard&&wizardStep!==3;
+ startupLabel.hidden=startupNote.hidden=hideStartup;
+ startupCapLabel.hidden=hideStartup||startupSelect.value!=="limit";
+ startupCap.disabled=startupSelect.value!=="limit";
+ startupNote.textContent=startupSelect.value==="limit"?"同一次跨格共用上限，暫停或重啟不歸零。用完等價格回到門檻內側，再重新穿越。":
+  startupSelect.value==="recross"?"若第一筆行情已觸價，先等它回到門檻內側，再等重新穿越。":"前一筆全成後才看下次有效行情。相同價格仍可能連續觸發不同格。";
  $("editor-mode").textContent=wizard?"切換基本表單":"切換逐步精靈";
  $("wizard-steps").hidden=!wizard;$("wizard-tip").hidden=!wizard;
  $("wizard-steps").replaceChildren(...editorSteps.map(([title],i)=>el("span",`${i+1} ${title}`,i===wizardStep?"current":"")));
@@ -250,6 +285,9 @@ async function previewEditor(){
   ["編輯基準政策",editing?(resetAnchor.checked?"明確重設為起始價":"保留目前基準"):"以起始價建立"]
  ]));
  const chart=el("figure",undefined,"editor-grid-visual");host.prepend(chart);host.prepend(totals);editorPreview={host:chart,params,result};renderEditorPreviewQuote();
+ if(result.startup)host.prepend(StartupView.panel(result.startup,{edit:!!editing,mode:params.mode,onPick:key=>{
+   resetAnchor.checked=key==="reset";resetAnchor.dispatchEvent(new Event("change",{bubbles:true}));safe(previewEditor,"strategy-error");
+ }}));
  if($("auto-enabled").checked&&layoutResult&&!layoutResult.anchor_aligned)host.append(el("p","起始價未落在上下界格線，實際委託格線以起始價平移，可能不抵達上下界。","notice"));
  if(!result.rows.length)host.append(el("p","目前方向、部位與界線沒有可規劃的委託；請回上一步檢查。","notice"));
  host.append(el("p",`每側最多顯示 500 筆規劃。${!state?.owner&&params.mode!=="demo"?"目前為未登入參數預覽；儲存此模式仍需登入選帳與商品查核。":"儲存不會啟動或下單。"}已選用的額外限制在執行時檢查。`,"help"));
